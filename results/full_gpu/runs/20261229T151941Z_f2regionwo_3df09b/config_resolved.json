@@ -1,0 +1,30 @@
+{
+  "suite": {
+    "name": "region_workload",
+    "seed": 42,
+    "device": "cuda",
+    "pretrained": true,
+    "allow_tf32": false
+  },
+  "region_workload": {
+    "enabled": true,
+    "backbone": "vit_b_16",
+    "dataset": "coco_regions",
+    "num_images": 50,
+    "min_regions_per_image": 4,
+    "max_regions_per_image": 16,
+    "crop_batch_sizes": [
+      1,
+      4,
+      8,
+      16
+    ],
+    "precisions": [
+      "fp32",
+      "fp16_amp"
+    ],
+    "warmup_trials": 1,
+    "num_trials": 5,
+    "adaptive_cosine_threshold": 0.7
+  }
+}

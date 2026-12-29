@@ -1,19 +1,23 @@
 {
   "schema_version": "2.0",
   "suite_manifest": "suite_manifest.json",
-  "updated_utc": "2026-12-29T15:17:00.131354+00:00",
+  "updated_utc": "2026-12-29T17:04:45.744102+00:00",
   "experiments_run": [
     "exp_a_batch_scaling",
     "exp_b_precision_reliability",
     "exp_c_region_batching",
     "exp_d_backend_comparison",
-    "exp_e_profiling"
+    "exp_e_profiling",
+    "exp_f2_region_workload",
+    "exp_f_adaptive_precision"
   ],
   "active_run_ids": {
     "exp_a_batch_scaling": "legacy_exp_a_batch_scaling",
     "exp_b_precision_reliability": "legacy_exp_b_precision_reliability",
     "exp_c_region_batching": "legacy_exp_c_region_batching",
     "exp_d_backend_comparison": "legacy_exp_d_backend_comparison",
-    "exp_e_profiling": "legacy_exp_e_profiling"
+    "exp_e_profiling": "20261229T151757Z_eprofiling_f1295b",
+    "exp_f2_region_workload": "20261229T151941Z_f2regionwo_3df09b",
+    "exp_f_adaptive_precision": "20261229T154007Z_fadaptivep_38d55e"
   }
 }

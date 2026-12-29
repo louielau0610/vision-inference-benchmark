@@ -1,0 +1,126 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261229T151941Z_f2regionwo_3df09b",
+  "experiment_name": "exp_f2_region_workload",
+  "suite_name": "region_workload",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-29T15:19:41.153905+00:00",
+  "completed_utc": "2026-12-29T15:25:53.534695+00:00",
+  "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+  "git_dirty": true,
+  "git_status_note": "dirty",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "vit_b_16"
+  ],
+  "weights_versions": {
+    "vit_b_16": "ViT_B_16_Weights.IMAGENET1K_V1"
+  },
+  "dataset": "coco_regions",
+  "dataset_fingerprint": "b6c0fc46eada2944",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp32",
+    "fp16_amp"
+  ],
+  "measurement_protocol": {
+    "num_images": 50,
+    "crop_batch_sizes": [
+      1,
+      4,
+      8,
+      16
+    ],
+    "num_trials": 5
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "region_workload",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false
+    },
+    "region_workload": {
+      "enabled": true,
+      "backbone": "vit_b_16",
+      "dataset": "coco_regions",
+      "num_images": 50,
+      "min_regions_per_image": 4,
+      "max_regions_per_image": 16,
+      "crop_batch_sizes": [
+        1,
+        4,
+        8,
+        16
+      ],
+      "precisions": [
+        "fp32",
+        "fp16_amp"
+      ],
+      "warmup_trials": 1,
+      "num_trials": 5,
+      "adaptive_cosine_threshold": 0.7
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1413,
+      "sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 570,
+      "sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_f2_region_workload.json",
+      "run_relative_path": "exp_f2_region_workload.json",
+      "size_bytes": 18031,
+      "sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_f2_region_workload.csv",
+      "run_relative_path": "exp_f2_region_workload.csv",
+      "size_bytes": 4692,
+      "sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}

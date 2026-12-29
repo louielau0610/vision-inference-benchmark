@@ -1,0 +1,47 @@
+{
+  "timestamp_utc": "2026-12-29T15:19:40.746558+00:00",
+  "os_platform": "Windows-11-10.0.26300-SP0",
+  "os_release": "11",
+  "architecture": "AMD64",
+  "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+  "cpu_physical_cores": 20,
+  "cpu_logical_cores": 28,
+  "ram_total_gb": 15.71,
+  "ram_available_gb": 2.66,
+  "disk_free_gb": 92.42,
+  "python_version": "3.12.3",
+  "pytorch_version": "2.14.1+cu126",
+  "torchvision_version": "0.29.1+cu126",
+  "cuda_available": true,
+  "cuda_runtime_version": "12.6",
+  "cudnn_version": 91002,
+  "nvidia_driver_version": "617.14",
+  "gpu_count": 1,
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "total_memory_mb": 8187.5,
+      "compute_capability": "8.9",
+      "multi_processor_count": 24,
+      "bf16_supported": true
+    }
+  ],
+  "tf32_matmul_allowed": false,
+  "tf32_cudnn_allowed": true,
+  "onnx_version": "1.24.0",
+  "onnxruntime_version": "1.23.2",
+  "onnxruntime_providers": [
+    "TensorrtExecutionProvider",
+    "CUDAExecutionProvider",
+    "CPUExecutionProvider"
+  ],
+  "tensorrt_version": null,
+  "torch_compile_supported": true,
+  "torch_compile_note": "torch.compile available (triton detected on Windows)",
+  "open_clip_version": null,
+  "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+  "git_dirty": true,
+  "git_branch": "main",
+  "git_status_note": "dirty"
+}

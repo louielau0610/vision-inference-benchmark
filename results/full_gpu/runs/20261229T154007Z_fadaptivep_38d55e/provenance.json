@@ -1,0 +1,165 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261229T154007Z_fadaptivep_38d55e",
+  "experiment_name": "exp_f_adaptive_precision",
+  "suite_name": "adaptive",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-29T15:40:07.815950+00:00",
+  "completed_utc": "2026-12-29T17:04:45.665883+00:00",
+  "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+  "git_dirty": true,
+  "git_status_note": "dirty",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "resnet50",
+    "mobilenet_v3_large",
+    "vit_b_16"
+  ],
+  "weights_versions": {
+    "resnet50": "ResNet50_Weights.IMAGENET1K_V2",
+    "mobilenet_v3_large": "MobileNet_V3_Large_Weights.IMAGENET1K_V2",
+    "vit_b_16": "ViT_B_16_Weights.IMAGENET1K_V1"
+  },
+  "dataset": "imagenette",
+  "dataset_fingerprint": "c316ff2de7509a19",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp16_amp",
+    "bf16_amp",
+    "fp16_cast",
+    "bf16_cast"
+  ],
+  "measurement_protocol": {
+    "calibration_fraction": 0.3,
+    "timing_batch_sizes": [
+      1,
+      8,
+      16,
+      32,
+      64
+    ],
+    "timing_trials": 10,
+    "randomize_order": true
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "adaptive",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false,
+      "randomize_order": true
+    },
+    "adaptive_precision": {
+      "enabled": true,
+      "models": [
+        "resnet50",
+        "mobilenet_v3_large",
+        "vit_b_16"
+      ],
+      "low_precisions": [
+        "fp16_amp",
+        "bf16_amp",
+        "fp16_cast",
+        "bf16_cast"
+      ],
+      "dataset": "imagenette",
+      "max_samples": 3925,
+      "calibration_fraction": 0.3,
+      "eval_batch_size": 32,
+      "margin_thresholds": [
+        0.001,
+        0.005,
+        0.01,
+        0.02,
+        0.05,
+        0.1,
+        0.15,
+        0.2
+      ],
+      "risk_epsilons": [
+        0.0001,
+        0.0005,
+        0.001,
+        0.0025,
+        0.005
+      ],
+      "alternative_signals": [
+        "margin",
+        "max_prob",
+        "neg_entropy",
+        "logit_gap"
+      ],
+      "timing_batch_sizes": [
+        1,
+        8,
+        16,
+        32,
+        64
+      ],
+      "timing_warmup_trials": 1,
+      "timing_trials": 10,
+      "timing_max_samples": 250
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1413,
+      "sha256": "81dc1675888f758c00a384adf3bc2171507f1d0eddcb18e5775f9b23683af9ec"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 1078,
+      "sha256": "66054a4bb184dd617fd758442d2cd321988a2332ab31cec154b60e81a36fa25e"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_f_adaptive_precision.json",
+      "run_relative_path": "exp_f_adaptive_precision.json",
+      "size_bytes": 1986774,
+      "sha256": "7c6846df34864e9bde0cb7feeff17460bf4a7d1e9de4aeb8920adfaa458122c8"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_f_adaptive_precision.csv",
+      "run_relative_path": "exp_f_adaptive_precision.csv",
+      "size_bytes": 191863,
+      "sha256": "99125a2bb6fcfc61626fade35b0758cdcdd788e298db38294e304c2c4df19d70"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}

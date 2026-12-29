@@ -1,5 +1,28 @@
 # Vision Inference Benchmark — Automated Experimental Report
 
+## Provenance & Reproducibility Audit
+
+- **Suite Manifest Present**: True | **Integrity Valid**: True
+
+| Experiment | Run ID | Origin | Device | Seed | Git Commit | Dirty | Timestamp (UTC) |
+|---|---|---|---|---:|---|---|---|
+| exp_a_batch_scaling | `legacy_exp_a_batch_scaling` | migrated_legacy | cuda | 42 | `legacy_unkno` | None | legacy_unknown |
+| exp_b_precision_reliability | `legacy_exp_b_precision_reliability` | migrated_legacy | cuda | None | `legacy_unkno` | None | legacy_unknown |
+| exp_c_region_batching | `legacy_exp_c_region_batching` | migrated_legacy | cuda | None | `legacy_unkno` | None | legacy_unknown |
+| exp_d_backend_comparison | `legacy_exp_d_backend_comparison` | migrated_legacy | cuda | 42 | `legacy_unkno` | None | 2026-12-29T13:55:59.282501+00:00 |
+| exp_e_profiling | `20261229T151757Z_eprofiling_f1295b` | native | cuda | 42 | `7c09f3c40982` | False | 2026-12-29T15:17:57.414957+00:00 |
+| exp_f2_region_workload | `20261229T151941Z_f2regionwo_3df09b` | native | cuda | 42 | `7c09f3c40982` | True | 2026-12-29T15:19:41.153905+00:00 |
+| exp_f_adaptive_precision | `20261229T154007Z_fadaptivep_38d55e` | native | cuda | 42 | `7c09f3c40982` | True | 2026-12-29T15:40:07.815950+00:00 |
+
+### Provenance Warnings
+- Interrupted run detected in history: run_id=20261229T152700Z_fadaptivep_28f8bb (exp_f_adaptive_precision)
+- exp_a_batch_scaling uses migrated legacy provenance (run_id=legacy_exp_a_batch_scaling); original git commit and pre-migration flags are marked legacy_unknown.
+- exp_b_precision_reliability uses migrated legacy provenance (run_id=legacy_exp_b_precision_reliability); original git commit and pre-migration flags are marked legacy_unknown.
+- exp_c_region_batching uses migrated legacy provenance (run_id=legacy_exp_c_region_batching); original git commit and pre-migration flags are marked legacy_unknown.
+- exp_d_backend_comparison uses migrated legacy provenance (run_id=legacy_exp_d_backend_comparison); original git commit and pre-migration flags are marked legacy_unknown.
+- exp_f2_region_workload (20261229T151941Z_f2regionwo_3df09b) was executed on a dirty git working tree.
+- exp_f_adaptive_precision (20261229T154007Z_fadaptivep_38d55e) was executed on a dirty git working tree.
+
 ## Hardware & Software Environment
 
 - **OS**: Windows-11-10.0.26300-SP0
@@ -240,18 +263,199 @@
 | mobilenet_v3_large | fp16_cast | tensorrt | 8 | — | — | — | — | — | — | TensorRT Python package ('tensorrt') is not installed in this environment |
 | mobilenet_v3_large | fp16_cast | tensorrt | 32 | — | — | — | — | — | — | TensorRT Python package ('tensorrt') is not installed in this environment |
 
-## Experiment E — Performance Profiling & Optimization
+## Experiment E — Performance Profiling & 2×2 Controlled Ablation
 
-In baseline PIL CPU crop/resize pipeline (8 images x 32 regions = 256 crops on cuda), preprocessing + host-to-device transfer accounted for 60.8% (807.65 ms) of total end-to-end latency (1328.32 ms), vs 36.2% (481.11 ms) for model forward execution.
+Multi-trial benchmark (10 interleaved trials, no profiler overhead): baseline pil_nchw averaged 710.16 ms (preprocess 463.23 ms [65.2%], forward 230.79 ms, remaining overhead 16.15 ms). Separate single-run torch.profiler snapshot recorded 986.81 ms (preprocess 72.0%). Preprocessing effect (pil_nchw vs gpu_nchw): 11/256 Top-1 flips (agreement=95.70%, logit_mae=0.03123, kl=0.004715). Direct channels_last effect under GPU preprocess (gpu_nchw vs gpu_channels_last): 0/256 Top-1 flips (agreement=100.00%, logit_mae=0.000473, max_abs=0.011719, kl=0.00000129). Direct channels_last effect under PIL preprocess (pil_nchw vs pil_channels_last): 0/256 Top-1 flips (agreement=100.00%, logit_mae=0.000466, max_abs=0.011719).
 
-| Variant | Total (ms) | Preprocess (ms) | Forward (ms) | Regions/s | Speedup | Peak Mem (MiB) | Top-1 Agree vs Baseline |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| baseline_pil_cpu | 1215.14 ± 81.13 | 749.75 | 433.15 | 211.5 | 1.00× | 388.6 | 100.00% |
-| opt_tensor_preprocess | 508.71 ± 5.15 | 60.48 | 428.40 | 503.3 | 2.39× | 403.6 | 95.70% |
-| opt_tensor_preprocess_channels_last | 465.31 ± 11.63 | 65.53 | 380.27 | 550.5 | 2.61× | 422.2 | 95.70% |
+| Variant | Total (ms) | Preprocess (ms) | Forward (ms) | Overhead (ms) | Regions/s | Speedup | Peak Mem (MiB) | Top-1 Agree vs Baseline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| pil_nchw | 710.16 ± 50.67 | 463.23 | 230.79 | 16.15 | 362.0 | 1.00× | 790.0 | 100.00% |
+| pil_channels_last | 684.21 ± 43.53 | 462.65 | 205.05 | 16.51 | 375.4 | 1.04× | 810.5 | 100.00% |
+| gpu_nchw | 287.46 ± 5.70 | 40.84 | 231.84 | 14.79 | 890.9 | 2.47× | 803.6 | 95.70% |
+| gpu_channels_last | 255.09 ± 4.43 | 40.07 | 200.06 | 14.96 | 1003.8 | 2.78× | 824.1 | 95.70% |
+
+### Complete Pairwise Numerical Parity Attribution
+
+| Comparison Pair | Regions | Flips | Top-1 Agree (%) | Top-5 Overlap | Logit MAE | Max Abs Diff | RMSE | Cos Sim | KL Div |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pil_nchw_vs_pil_channels_last | 256 | 0 | 100.00 | 0.9977 | 0.000466 | 0.01172 | 0.000725 | 0.999999 | 0.00000121 |
+| pil_nchw_vs_gpu_nchw | 256 | 11 | 95.70 | 0.9398 | 0.031226 | 1.41016 | 0.057236 | 0.997427 | 0.00471511 |
+| pil_nchw_vs_gpu_channels_last | 256 | 11 | 95.70 | 0.9398 | 0.031227 | 1.41406 | 0.057245 | 0.997426 | 0.00471210 |
+| pil_channels_last_vs_gpu_nchw | 256 | 11 | 95.70 | 0.9391 | 0.031235 | 1.41016 | 0.057242 | 0.997426 | 0.00471813 |
+| pil_channels_last_vs_gpu_channels_last | 256 | 11 | 95.70 | 0.9391 | 0.031236 | 1.41406 | 0.057251 | 0.997425 | 0.00471503 |
+| gpu_nchw_vs_gpu_channels_last | 256 | 0 | 100.00 | 0.9977 | 0.000473 | 0.01172 | 0.000735 | 0.999999 | 0.00000129 |
+
+## Experiment F — Confidence-Aware Adaptive Precision Inference
+
+- **Reference Precision**: fp32 (strict IEEE FP32, TF32=False) | **Dataset**: `imagenette` | **TF32 Allowed**: False
+- **Data Reuse Disclosure**: Experiment B previously evaluated the full Imagenette2-320 validation split (n=3,925) for exploratory margin analysis. Experiment F enforces a strict disjoint 30% calibration / 70% held-out evaluation split for threshold fitting, while transparently noting prior dataset exploration.
+
+### Observable Confidence Signal Discriminative Power (Held-Out Eval)
+
+| Model | Low Precision | Signal | Oracle-Only | Eval Flips / N | AUROC | Avg Precision |
+|---|---|---|---|---:|---:|---:|
+| resnet50 | fp16_amp | `margin` | False | 2/2747 | 0.9996 | 0.5833 |
+| resnet50 | fp16_amp | `max_prob` | False | 2/2747 | 0.9847 | 0.0352 |
+| resnet50 | fp16_amp | `neg_entropy` | False | 2/2747 | 0.8741 | 0.0082 |
+| resnet50 | fp16_amp | `logit_gap` | False | 2/2747 | 0.9989 | 0.4167 |
+| resnet50 | fp16_amp | `oracle_fp32_margin` | True | 2/2747 | 0.9984 | 0.2500 |
+| resnet50 | bf16_amp | `margin` | False | 11/2747 | 0.9957 | 0.5493 |
+| resnet50 | bf16_amp | `max_prob` | False | 11/2747 | 0.9369 | 0.0525 |
+| resnet50 | bf16_amp | `neg_entropy` | False | 11/2747 | 0.8160 | 0.0150 |
+| resnet50 | bf16_amp | `logit_gap` | False | 11/2747 | 0.9965 | 0.5466 |
+| resnet50 | bf16_amp | `oracle_fp32_margin` | True | 11/2747 | 0.9932 | 0.3081 |
+| resnet50 | fp16_cast | `margin` | False | 3/2747 | 0.9982 | 0.3409 |
+| resnet50 | fp16_cast | `max_prob` | False | 3/2747 | 0.9677 | 0.0292 |
+| resnet50 | fp16_cast | `neg_entropy` | False | 3/2747 | 0.8610 | 0.0074 |
+| resnet50 | fp16_cast | `logit_gap` | False | 3/2747 | 0.9980 | 0.3056 |
+| resnet50 | fp16_cast | `oracle_fp32_margin` | True | 3/2747 | 0.9990 | 0.4583 |
+| resnet50 | bf16_cast | `margin` | False | 13/2747 | 0.9933 | 0.7285 |
+| resnet50 | bf16_cast | `max_prob` | False | 13/2747 | 0.9411 | 0.0866 |
+| resnet50 | bf16_cast | `neg_entropy` | False | 13/2747 | 0.8370 | 0.0194 |
+| resnet50 | bf16_cast | `logit_gap` | False | 13/2747 | 0.9944 | 0.6588 |
+| resnet50 | bf16_cast | `oracle_fp32_margin` | True | 13/2747 | 0.9951 | 0.3710 |
+| mobilenet_v3_large | fp16_amp | `margin` | False | 5/2747 | 0.9976 | 0.6097 |
+| mobilenet_v3_large | fp16_amp | `max_prob` | False | 5/2747 | 0.9132 | 0.0199 |
+| mobilenet_v3_large | fp16_amp | `neg_entropy` | False | 5/2747 | 0.8012 | 0.0085 |
+| mobilenet_v3_large | fp16_amp | `logit_gap` | False | 5/2747 | 0.9984 | 0.6482 |
+| mobilenet_v3_large | fp16_amp | `oracle_fp32_margin` | True | 5/2747 | 0.9986 | 0.5969 |
+| mobilenet_v3_large | bf16_amp | `margin` | False | 37/2747 | 0.9893 | 0.4714 |
+| mobilenet_v3_large | bf16_amp | `max_prob` | False | 37/2747 | 0.9394 | 0.1523 |
+| mobilenet_v3_large | bf16_amp | `neg_entropy` | False | 37/2747 | 0.8553 | 0.0633 |
+| mobilenet_v3_large | bf16_amp | `logit_gap` | False | 37/2747 | 0.9880 | 0.4628 |
+| mobilenet_v3_large | bf16_amp | `oracle_fp32_margin` | True | 37/2747 | 0.9873 | 0.4662 |
+| mobilenet_v3_large | fp16_cast | `margin` | False | 4/2747 | 0.9970 | 0.4476 |
+| mobilenet_v3_large | fp16_cast | `max_prob` | False | 4/2747 | 0.8848 | 0.0172 |
+| mobilenet_v3_large | fp16_cast | `neg_entropy` | False | 4/2747 | 0.6977 | 0.0049 |
+| mobilenet_v3_large | fp16_cast | `logit_gap` | False | 4/2747 | 0.9976 | 0.4729 |
+| mobilenet_v3_large | fp16_cast | `oracle_fp32_margin` | True | 4/2747 | 0.9991 | 0.6576 |
+| mobilenet_v3_large | bf16_cast | `margin` | False | 42/2747 | 0.9799 | 0.3715 |
+| mobilenet_v3_large | bf16_cast | `max_prob` | False | 42/2747 | 0.9275 | 0.1798 |
+| mobilenet_v3_large | bf16_cast | `neg_entropy` | False | 42/2747 | 0.8460 | 0.0891 |
+| mobilenet_v3_large | bf16_cast | `logit_gap` | False | 42/2747 | 0.9789 | 0.3434 |
+| mobilenet_v3_large | bf16_cast | `oracle_fp32_margin` | True | 42/2747 | 0.9755 | 0.2644 |
+| vit_b_16 | fp16_amp | `margin` | False | 1/2747 | 1.0000 | 1.0000 |
+| vit_b_16 | fp16_amp | `max_prob` | False | 1/2747 | 0.9490 | 0.0071 |
+| vit_b_16 | fp16_amp | `neg_entropy` | False | 1/2747 | 0.8248 | 0.0021 |
+| vit_b_16 | fp16_amp | `logit_gap` | False | 1/2747 | 1.0000 | 1.0000 |
+| vit_b_16 | fp16_amp | `oracle_fp32_margin` | True | 1/2747 | 0.9996 | 0.5000 |
+| vit_b_16 | bf16_amp | `margin` | False | 3/2747 | 0.9993 | 0.5333 |
+| vit_b_16 | bf16_amp | `max_prob` | False | 3/2747 | 0.9458 | 0.0127 |
+| vit_b_16 | bf16_amp | `neg_entropy` | False | 3/2747 | 0.7256 | 0.0030 |
+| vit_b_16 | bf16_amp | `logit_gap` | False | 3/2747 | 0.9993 | 0.5333 |
+| vit_b_16 | bf16_amp | `oracle_fp32_margin` | True | 3/2747 | 0.9970 | 0.3417 |
+| vit_b_16 | fp16_cast | `margin` | False | 0/2747 | N/A | N/A |
+| vit_b_16 | fp16_cast | `max_prob` | False | 0/2747 | N/A | N/A |
+| vit_b_16 | fp16_cast | `neg_entropy` | False | 0/2747 | N/A | N/A |
+| vit_b_16 | fp16_cast | `logit_gap` | False | 0/2747 | N/A | N/A |
+| vit_b_16 | fp16_cast | `oracle_fp32_margin` | True | 0/2747 | N/A | N/A |
+| vit_b_16 | bf16_cast | `margin` | False | 5/2747 | 0.9995 | 0.7433 |
+| vit_b_16 | bf16_cast | `max_prob` | False | 5/2747 | 0.9646 | 0.2239 |
+| vit_b_16 | bf16_cast | `neg_entropy` | False | 5/2747 | 0.8276 | 0.0472 |
+| vit_b_16 | bf16_cast | `logit_gap` | False | 5/2747 | 0.9993 | 0.7342 |
+| vit_b_16 | bf16_cast | `oracle_fp32_margin` | True | 5/2747 | 0.9985 | 0.7517 |
+
+### Real Online Executed Adaptive Inference (Representative Batch Size B=32)
+
+| Model | Low Prec | Policy | Fallback (%) | Real Lat (ms) | Linear Est (ms) | Throughput (img/s) | Speedup vs FP32 | Peak Mem (MiB) | Copy Overhead (MiB) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| resnet50 | fp16_amp | `fp32_only` | 100.00 | 859.70 ± 14.01 | 859.70 | 290.9 | 1.00× | 668.6 | 0.0 |
+| resnet50 | fp16_amp | `static_low` | 0.00 | 335.07 ± 5.38 | 335.07 | 746.3 | 2.57× | 511.9 | 0.0 |
+| resnet50 | fp16_amp | `adaptive_margin_0.02` | 3.60 | 383.87 ± 4.33 | 366.02 | 651.3 | 2.24× | 511.9 | 0.0 |
+| resnet50 | fp16_amp | `adaptive_margin_0.10` | 11.60 | 457.81 ± 15.33 | 434.80 | 546.6 | 1.88× | 511.9 | 0.0 |
+| resnet50 | fp16_amp | `adaptive_calibrated_eps0.10pct` | 0.00 | 330.83 ± 9.62 | 335.07 | 756.3 | 2.60× | 511.9 | 0.0 |
+| resnet50 | fp16_amp | `adaptive_logit_gap_eps0.10pct` | 0.00 | 336.67 ± 10.96 | 335.07 | 743.2 | 2.55× | 511.9 | 0.0 |
+| resnet50 | bf16_amp | `fp32_only` | 100.00 | 862.08 ± 5.98 | 862.08 | 290.0 | 1.00× | 668.6 | 0.0 |
+| resnet50 | bf16_amp | `static_low` | 0.00 | 348.99 ± 5.55 | 348.99 | 716.5 | 2.47× | 512.3 | 0.0 |
+| resnet50 | bf16_amp | `adaptive_margin_0.02` | 3.60 | 399.74 ± 6.57 | 380.02 | 625.6 | 2.16× | 512.3 | 0.0 |
+| resnet50 | bf16_amp | `adaptive_margin_0.10` | 11.60 | 467.76 ± 10.75 | 448.99 | 534.7 | 1.84× | 512.3 | 0.0 |
+| resnet50 | bf16_amp | `adaptive_calibrated_eps0.10pct` | 0.40 | 359.96 ± 3.70 | 352.44 | 694.6 | 2.39× | 512.3 | 0.0 |
+| resnet50 | bf16_amp | `adaptive_logit_gap_eps0.10pct` | 0.00 | 352.51 ± 13.62 | 348.99 | 710.1 | 2.45× | 512.3 | 0.0 |
+| resnet50 | fp16_cast | `fp32_only` | 100.00 | 857.05 ± 6.11 | 857.05 | 291.7 | 1.00× | 719.0 | 50.4 |
+| resnet50 | fp16_cast | `static_low` | 0.00 | 334.41 ± 8.31 | 334.41 | 748.0 | 2.56× | 571.6 | 50.4 |
+| resnet50 | fp16_cast | `adaptive_margin_0.02` | 4.40 | 384.15 ± 8.41 | 372.12 | 651.1 | 2.23× | 571.6 | 50.4 |
+| resnet50 | fp16_cast | `adaptive_margin_0.10` | 11.60 | 443.90 ± 4.00 | 433.83 | 563.2 | 1.93× | 571.6 | 50.4 |
+| resnet50 | fp16_cast | `adaptive_calibrated_eps0.10pct` | 0.00 | 332.84 ± 2.67 | 334.41 | 751.1 | 2.57× | 571.6 | 50.4 |
+| resnet50 | fp16_cast | `adaptive_logit_gap_eps0.10pct` | 0.00 | 333.40 ± 8.88 | 334.41 | 750.3 | 2.57× | 571.6 | 50.4 |
+| resnet50 | bf16_cast | `fp32_only` | 100.00 | 857.24 ± 8.60 | 857.24 | 291.7 | 1.00× | 719.0 | 50.4 |
+| resnet50 | bf16_cast | `static_low` | 0.00 | 341.90 ± 4.78 | 341.90 | 731.3 | 2.51× | 572.0 | 50.4 |
+| resnet50 | bf16_cast | `adaptive_margin_0.02` | 2.80 | 377.89 ± 4.57 | 365.90 | 661.7 | 2.27× | 572.0 | 50.4 |
+| resnet50 | bf16_cast | `adaptive_margin_0.10` | 11.60 | 457.92 ± 11.58 | 441.34 | 546.3 | 1.87× | 572.0 | 50.4 |
+| resnet50 | bf16_cast | `adaptive_calibrated_eps0.10pct` | 1.20 | 364.91 ± 6.77 | 352.19 | 685.3 | 2.35× | 572.0 | 50.4 |
+| resnet50 | bf16_cast | `adaptive_logit_gap_eps0.10pct` | 0.40 | 358.69 ± 8.65 | 345.33 | 697.3 | 2.39× | 572.0 | 50.4 |
+| mobilenet_v3_large | fp16_amp | `fp32_only` | 100.00 | 220.91 ± 21.23 | 220.91 | 1140.8 | 1.00× | 415.4 | 0.0 |
+| mobilenet_v3_large | fp16_amp | `static_low` | 0.00 | 158.26 ± 9.97 | 158.26 | 1585.2 | 1.40× | 307.1 | 0.0 |
+| mobilenet_v3_large | fp16_amp | `adaptive_margin_0.02` | 2.00 | 237.64 ± 21.98 | 162.67 | 1059.4 | 0.93× | 307.1 | 0.0 |
+| mobilenet_v3_large | fp16_amp | `adaptive_margin_0.10` | 13.60 | 306.07 ± 20.73 | 188.30 | 820.0 | 0.72× | 307.1 | 0.0 |
+| mobilenet_v3_large | fp16_amp | `adaptive_calibrated_eps0.10pct` | 0.00 | 183.03 ± 32.46 | 158.26 | 1401.2 | 1.21× | 307.1 | 0.0 |
+| mobilenet_v3_large | fp16_amp | `adaptive_logit_gap_eps0.10pct` | 0.00 | 176.30 ± 29.33 | 158.26 | 1445.8 | 1.25× | 307.1 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `fp32_only` | 100.00 | 235.36 ± 23.80 | 235.36 | 1071.8 | 1.00× | 415.4 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `static_low` | 0.00 | 145.61 ± 11.47 | 145.61 | 1726.4 | 1.62× | 307.1 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `adaptive_margin_0.02` | 2.40 | 203.07 ± 18.03 | 151.26 | 1239.1 | 1.16× | 307.1 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `adaptive_margin_0.10` | 14.00 | 249.53 ± 34.66 | 178.56 | 1016.9 | 0.94× | 307.1 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `adaptive_calibrated_eps0.10pct` | 2.00 | 191.81 ± 21.53 | 150.32 | 1317.1 | 1.23× | 307.1 | 0.0 |
+| mobilenet_v3_large | bf16_amp | `adaptive_logit_gap_eps0.10pct` | 1.60 | 187.37 ± 36.76 | 149.37 | 1376.2 | 1.26× | 307.1 | 0.0 |
+| mobilenet_v3_large | fp16_cast | `fp32_only` | 100.00 | 240.41 ± 29.67 | 240.41 | 1058.2 | 1.00× | 426.0 | 10.6 |
+| mobilenet_v3_large | fp16_cast | `static_low` | 0.00 | 121.27 ± 16.37 | 121.27 | 2089.1 | 1.98× | 327.1 | 10.6 |
+| mobilenet_v3_large | fp16_cast | `adaptive_margin_0.02` | 1.60 | 153.33 ± 20.39 | 125.12 | 1654.1 | 1.57× | 327.1 | 10.6 |
+| mobilenet_v3_large | fp16_cast | `adaptive_margin_0.10` | 13.60 | 214.64 ± 26.16 | 153.97 | 1179.7 | 1.12× | 327.1 | 10.6 |
+| mobilenet_v3_large | fp16_cast | `adaptive_calibrated_eps0.10pct` | 0.00 | 122.73 ± 23.22 | 121.27 | 2093.1 | 1.96× | 327.1 | 10.6 |
+| mobilenet_v3_large | fp16_cast | `adaptive_logit_gap_eps0.10pct` | 0.00 | 122.59 ± 14.63 | 121.27 | 2065.4 | 1.96× | 327.1 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `fp32_only` | 100.00 | 233.55 ± 21.64 | 233.55 | 1080.3 | 1.00× | 426.0 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `static_low` | 0.00 | 137.37 ± 17.65 | 137.37 | 1845.3 | 1.70× | 327.1 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `adaptive_margin_0.02` | 2.80 | 205.94 ± 25.17 | 143.91 | 1230.5 | 1.13× | 327.1 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `adaptive_margin_0.10` | 13.20 | 238.76 ± 29.17 | 168.20 | 1059.6 | 0.98× | 327.1 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `adaptive_calibrated_eps0.10pct` | 4.40 | 195.19 ± 20.37 | 147.65 | 1292.6 | 1.20× | 327.1 | 10.6 |
+| mobilenet_v3_large | bf16_cast | `adaptive_logit_gap_eps0.10pct` | 6.40 | 209.78 ± 17.30 | 152.32 | 1199.0 | 1.11× | 327.1 | 10.6 |
+| vit_b_16 | fp16_amp | `fp32_only` | 100.00 | 3828.61 ± 206.17 | 3828.61 | 65.5 | 1.00× | 1053.2 | 0.0 |
+| vit_b_16 | fp16_amp | `static_low` | 0.00 | 1377.51 ± 131.29 | 1377.51 | 182.8 | 2.78× | 979.1 | 0.0 |
+| vit_b_16 | fp16_amp | `adaptive_margin_0.02` | 0.80 | 1396.43 ± 71.36 | 1408.14 | 179.4 | 2.74× | 979.1 | 0.0 |
+| vit_b_16 | fp16_amp | `adaptive_margin_0.10` | 3.60 | 1528.89 ± 125.06 | 1515.34 | 164.5 | 2.50× | 979.1 | 0.0 |
+| vit_b_16 | fp16_amp | `adaptive_calibrated_eps0.10pct` | 0.00 | 1404.23 ± 90.56 | 1377.51 | 178.7 | 2.73× | 979.1 | 0.0 |
+| vit_b_16 | fp16_amp | `adaptive_logit_gap_eps0.10pct` | 0.00 | 1389.57 ± 121.63 | 1377.51 | 181.0 | 2.76× | 979.1 | 0.0 |
+| vit_b_16 | bf16_amp | `fp32_only` | 100.00 | 3803.51 ± 194.10 | 3803.51 | 65.9 | 1.00× | 1053.8 | 0.0 |
+| vit_b_16 | bf16_amp | `static_low` | 0.00 | 1383.13 ± 131.25 | 1383.13 | 182.1 | 2.75× | 979.7 | 0.0 |
+| vit_b_16 | bf16_amp | `adaptive_margin_0.02` | 0.80 | 1403.13 ± 99.38 | 1413.56 | 178.9 | 2.71× | 979.7 | 0.0 |
+| vit_b_16 | bf16_amp | `adaptive_margin_0.10` | 3.20 | 1503.28 ± 91.28 | 1504.84 | 166.9 | 2.53× | 979.7 | 0.0 |
+| vit_b_16 | bf16_amp | `adaptive_calibrated_eps0.10pct` | 0.00 | 1353.06 ± 91.89 | 1383.13 | 185.5 | 2.81× | 979.7 | 0.0 |
+| vit_b_16 | bf16_amp | `adaptive_logit_gap_eps0.10pct` | 0.00 | 1385.83 ± 108.83 | 1383.13 | 181.3 | 2.74× | 979.7 | 0.0 |
+| vit_b_16 | fp16_cast | `fp32_only` | 100.00 | 2658.93 ± 1.76 | 2658.93 | 94.0 | 1.00× | 1235.6 | 181.2 |
+| vit_b_16 | fp16_cast | `static_low` | 0.00 | 855.26 ± 1.88 | 855.26 | 292.3 | 3.11× | 1124.5 | 181.2 |
+| vit_b_16 | fp16_cast | `adaptive_margin_0.02` | 0.80 | 894.29 ± 1.80 | 876.53 | 279.6 | 2.97× | 1124.5 | 181.2 |
+| vit_b_16 | fp16_cast | `adaptive_margin_0.10` | 3.60 | 976.99 ± 2.99 | 950.98 | 255.9 | 2.72× | 1124.5 | 181.2 |
+| vit_b_16 | fp16_cast | `adaptive_calibrated_eps0.10pct` | 0.00 | 862.62 ± 10.65 | 855.26 | 289.9 | 3.08× | 1124.5 | 181.2 |
+| vit_b_16 | fp16_cast | `adaptive_logit_gap_eps0.10pct` | 0.00 | 859.42 ± 1.66 | 855.26 | 290.9 | 3.09× | 1124.5 | 181.2 |
+| vit_b_16 | bf16_cast | `fp32_only` | 100.00 | 2663.07 ± 5.32 | 2663.07 | 93.9 | 1.00× | 1235.6 | 181.2 |
+| vit_b_16 | bf16_cast | `static_low` | 0.00 | 858.24 ± 2.62 | 858.24 | 291.3 | 3.10× | 1124.5 | 181.2 |
+| vit_b_16 | bf16_cast | `adaptive_margin_0.02` | 0.40 | 890.17 ± 9.83 | 868.89 | 280.9 | 2.99× | 1124.5 | 181.2 |
+| vit_b_16 | bf16_cast | `adaptive_margin_0.10` | 3.20 | 986.23 ± 17.88 | 943.45 | 253.6 | 2.70× | 1124.5 | 181.2 |
+| vit_b_16 | bf16_cast | `adaptive_calibrated_eps0.10pct` | 0.00 | 865.65 ± 4.14 | 858.24 | 288.8 | 3.08× | 1124.5 | 181.2 |
+| vit_b_16 | bf16_cast | `adaptive_logit_gap_eps0.10pct` | 0.00 | 864.39 ± 2.16 | 858.24 | 289.2 | 3.08× | 1124.5 | 181.2 |
+
+## Experiment F2 — Shared-Image + Batched Focal-Crop Region Workload
+
+- **Evidence Scope**: Public shared-image + batched focal-crop ViT-B/16 dual-view visual encoding on real COCO 2017 multi-object validation images. Distinct from image classification benchmarks and external training-free region captioning models (which require separate decoder/memory weights).
+- **Dataset**: `coco_regions` (50 images, 505 GT regions, mean 10.1/img)
+- **View-Disagreement Signal Check**: Spearman ρ = 0.0143 (p = 0.7480) against FP16 L2 feature drift (mean drift = 0.00138).
+
+| Config | Mode | Crop B | Precision | Total (ms) | Full-Img (ms) | Crops (ms) | Fallback (ms) | Regions/s | Speedup | Peak Mem (MiB) | Feature Cos |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `A_sequential_fp32` | sequential | 1 | fp32 | 16245.8 ± 89.7 | 8191.3 | 7496.4 | 0.0 | 31.1 | 1.00× | 349.3 | 1.000000 |
+| `B_shared_fp32_cb1` | shared_sequential | 1 | fp32 | 8433.0 ± 625.6 | 868.9 | 7410.9 | 0.0 | 60.2 | 1.93× | 349.5 | 1.000000 |
+| `C_shared_fp32_cb4` | shared_batched | 4 | fp32 | 7669.2 ± 84.0 | 1074.3 | 6436.6 | 0.0 | 65.9 | 2.12× | 377.2 | 1.000000 |
+| `C_shared_fp32_cb8` | shared_batched | 8 | fp32 | 7519.0 ± 60.8 | 1077.9 | 6253.3 | 0.0 | 67.2 | 2.16× | 414.0 | 1.000000 |
+| `C_shared_fp32_cb16` | shared_batched | 16 | fp32 | 7283.1 ± 94.6 | 1072.2 | 6051.5 | 0.0 | 69.3 | 2.23× | 487.3 | 1.000000 |
+| `D_shared_fp16_amp_cb16` | shared_batched | 16 | fp16_amp | 3950.8 ± 45.2 | 1047.7 | 2743.5 | 0.0 | 127.8 | 4.11× | 445.8 | 0.999999 |
+| `E_adaptive_view_fp16_cb16` | adaptive_view | 16 | fp16_amp | 10385.0 ± 119.3 | 982.6 | 2923.2 | 6315.0 | 48.6 | 1.56× | 506.4 | 1.000000 |
 
 ## Generated Figures
 
+- `fig10_adaptive_risk_throughput_pareto.png` (vector sibling: `fig10_adaptive_risk_throughput_pareto.svg`)
+- `fig11_fallback_vs_residual_disagreement.png` (vector sibling: `fig11_fallback_vs_residual_disagreement.svg`)
+- `fig12_threshold_vs_latency.png` (vector sibling: `fig12_threshold_vs_latency.svg`)
+- `fig13_policy_comparison_architectures.png` (vector sibling: `fig13_policy_comparison_architectures.svg`)
+- `fig14_adaptive_runtime_overhead.png` (vector sibling: `fig14_adaptive_runtime_overhead.svg`)
+- `fig15_region_workload_scaling.png` (vector sibling: `fig15_region_workload_scaling.svg`)
 - `fig1_throughput_vs_batch_size.png` (vector sibling: `fig1_throughput_vs_batch_size.svg`)
 - `fig2_latency_vs_batch_size.png` (vector sibling: `fig2_latency_vs_batch_size.svg`)
 - `fig3_memory_vs_batch_size.png` (vector sibling: `fig3_memory_vs_batch_size.svg`)

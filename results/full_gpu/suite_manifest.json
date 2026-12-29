@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0",
-  "updated_utc": "2026-12-29T15:17:00.131354+00:00",
+  "updated_utc": "2026-12-29T17:04:45.744102+00:00",
   "experiments": {
     "exp_a_batch_scaling": {
       "run_id": "legacy_exp_a_batch_scaling",
@@ -142,28 +142,145 @@
       ]
     },
     "exp_e_profiling": {
-      "run_id": "legacy_exp_e_profiling",
+      "run_id": "20261229T151757Z_eprofiling_f1295b",
       "status": "completed",
-      "provenance_origin": "migrated_legacy",
-      "timestamp_utc": "legacy_unknown",
-      "completed_utc": "legacy_unknown",
-      "git_commit": "legacy_unknown",
-      "git_dirty": null,
+      "provenance_origin": "native",
+      "timestamp_utc": "2026-12-29T15:17:57.414957+00:00",
+      "completed_utc": "2026-12-29T15:19:01.517256+00:00",
+      "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+      "git_dirty": false,
       "device": "cuda",
-      "seed": null,
+      "seed": 42,
       "models": [
         "resnet50"
       ],
       "dataset": "imagenette_regions",
-      "provenance_path": "runs/legacy_exp_e_profiling/provenance.json",
+      "provenance_path": "runs/20261229T151757Z_eprofiling_f1295b/provenance.json",
       "primary_artifact": "exp_e_profiling.json",
       "artifacts": [
         {
+          "role": "environment",
+          "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
+          "run_relative_path": "environment.json",
+          "size_bytes": 1413,
+          "sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac"
+        },
+        {
+          "role": "config_resolved",
+          "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
+          "run_relative_path": "config_resolved.json",
+          "size_bytes": 402,
+          "sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2"
+        },
+        {
           "role": "raw_json",
           "relative_path": "exp_e_profiling.json",
-          "run_relative_path": null,
-          "size_bytes": 18329,
-          "sha256": "7e6c705ad2e0b7eb53eb9818ab5c6636fddcf067b53affba799cc53780cc77d9"
+          "run_relative_path": "exp_e_profiling.json",
+          "size_bytes": 82950,
+          "sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_e_profiling.csv",
+          "run_relative_path": "exp_e_profiling.csv",
+          "size_bytes": 2138,
+          "sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5"
+        }
+      ]
+    },
+    "exp_f2_region_workload": {
+      "run_id": "20261229T151941Z_f2regionwo_3df09b",
+      "status": "completed",
+      "provenance_origin": "native",
+      "timestamp_utc": "2026-12-29T15:19:41.153905+00:00",
+      "completed_utc": "2026-12-29T15:25:53.534695+00:00",
+      "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+      "git_dirty": true,
+      "device": "cuda",
+      "seed": 42,
+      "models": [
+        "vit_b_16"
+      ],
+      "dataset": "coco_regions",
+      "provenance_path": "runs/20261229T151941Z_f2regionwo_3df09b/provenance.json",
+      "primary_artifact": "exp_f2_region_workload.json",
+      "artifacts": [
+        {
+          "role": "environment",
+          "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
+          "run_relative_path": "environment.json",
+          "size_bytes": 1413,
+          "sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8"
+        },
+        {
+          "role": "config_resolved",
+          "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
+          "run_relative_path": "config_resolved.json",
+          "size_bytes": 570,
+          "sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b"
+        },
+        {
+          "role": "raw_json",
+          "relative_path": "exp_f2_region_workload.json",
+          "run_relative_path": "exp_f2_region_workload.json",
+          "size_bytes": 18031,
+          "sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_f2_region_workload.csv",
+          "run_relative_path": "exp_f2_region_workload.csv",
+          "size_bytes": 4692,
+          "sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315"
+        }
+      ]
+    },
+    "exp_f_adaptive_precision": {
+      "run_id": "20261229T154007Z_fadaptivep_38d55e",
+      "status": "completed",
+      "provenance_origin": "native",
+      "timestamp_utc": "2026-12-29T15:40:07.815950+00:00",
+      "completed_utc": "2026-12-29T17:04:45.665883+00:00",
+      "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+      "git_dirty": true,
+      "device": "cuda",
+      "seed": 42,
+      "models": [
+        "resnet50",
+        "mobilenet_v3_large",
+        "vit_b_16"
+      ],
+      "dataset": "imagenette",
+      "provenance_path": "runs/20261229T154007Z_fadaptivep_38d55e/provenance.json",
+      "primary_artifact": "exp_f_adaptive_precision.json",
+      "artifacts": [
+        {
+          "role": "environment",
+          "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/environment.json",
+          "run_relative_path": "environment.json",
+          "size_bytes": 1413,
+          "sha256": "81dc1675888f758c00a384adf3bc2171507f1d0eddcb18e5775f9b23683af9ec"
+        },
+        {
+          "role": "config_resolved",
+          "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/config_resolved.json",
+          "run_relative_path": "config_resolved.json",
+          "size_bytes": 1078,
+          "sha256": "66054a4bb184dd617fd758442d2cd321988a2332ab31cec154b60e81a36fa25e"
+        },
+        {
+          "role": "raw_json",
+          "relative_path": "exp_f_adaptive_precision.json",
+          "run_relative_path": "exp_f_adaptive_precision.json",
+          "size_bytes": 1986774,
+          "sha256": "7c6846df34864e9bde0cb7feeff17460bf4a7d1e9de4aeb8920adfaa458122c8"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_f_adaptive_precision.csv",
+          "run_relative_path": "exp_f_adaptive_precision.csv",
+          "size_bytes": 191863,
+          "sha256": "99125a2bb6fcfc61626fade35b0758cdcdd788e298db38294e304c2c4df19d70"
         }
       ]
     }
@@ -208,6 +325,37 @@
       "timestamp_utc": "legacy_unknown",
       "provenance_path": "runs/legacy_exp_e_profiling/provenance.json",
       "provenance_origin": "migrated_legacy"
+    },
+    {
+      "run_id": "20261229T151757Z_eprofiling_f1295b",
+      "experiment_name": "exp_e_profiling",
+      "status": "completed",
+      "timestamp_utc": "2026-12-29T15:17:57.414957+00:00",
+      "provenance_path": "runs/20261229T151757Z_eprofiling_f1295b/provenance.json",
+      "completed_utc": "2026-12-29T15:19:01.517256+00:00"
+    },
+    {
+      "run_id": "20261229T151941Z_f2regionwo_3df09b",
+      "experiment_name": "exp_f2_region_workload",
+      "status": "completed",
+      "timestamp_utc": "2026-12-29T15:19:41.153905+00:00",
+      "provenance_path": "runs/20261229T151941Z_f2regionwo_3df09b/provenance.json",
+      "completed_utc": "2026-12-29T15:25:53.534695+00:00"
+    },
+    {
+      "run_id": "20261229T152700Z_fadaptivep_28f8bb",
+      "experiment_name": "exp_f_adaptive_precision",
+      "status": "running",
+      "timestamp_utc": "2026-12-29T15:27:00.226777+00:00",
+      "provenance_path": "runs/20261229T152700Z_fadaptivep_28f8bb/provenance.json"
+    },
+    {
+      "run_id": "20261229T154007Z_fadaptivep_38d55e",
+      "experiment_name": "exp_f_adaptive_precision",
+      "status": "completed",
+      "timestamp_utc": "2026-12-29T15:40:07.815950+00:00",
+      "provenance_path": "runs/20261229T154007Z_fadaptivep_38d55e/provenance.json",
+      "completed_utc": "2026-12-29T17:04:45.665883+00:00"
     }
   ]
 }

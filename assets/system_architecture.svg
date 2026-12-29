@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-29T22:19:07.669341</dc:date>
+    <dc:date>2026-12-30T01:09:40.286082</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -40,7 +40,7 @@ Q 17.802 62.0856 17.802 69.8472
 L 17.802 182.9448 
 Q 17.802 190.7064 25.614 190.7064 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #f0f7fc; stroke: #0072b2; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #f0f7fc; stroke: #0072b2; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_3">
     <path d="M 187.434 190.7064 
@@ -53,7 +53,7 @@ Q 179.622 62.0856 179.622 69.8472
 L 179.622 182.9448 
 Q 179.622 190.7064 187.434 190.7064 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #effaf5; stroke: #009e73; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #effaf5; stroke: #009e73; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
     <path d="M 357.624 190.7064 
@@ -66,7 +66,7 @@ Q 349.812 62.0856 349.812 69.8472
 L 349.812 182.9448 
 Q 349.812 190.7064 357.624 190.7064 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #fdf4ef; stroke: #d55e00; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #fdf4ef; stroke: #d55e00; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
     <path d="M 533.394 190.7064 
@@ -79,7 +79,7 @@ Q 525.582 62.0856 525.582 69.8472
 L 525.582 182.9448 
 Q 525.582 190.7064 533.394 190.7064 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #faf2f7; stroke: #cc79a7; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #faf2f7; stroke: #cc79a7; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_6">
     <path d="M 689.634 190.7064 
@@ -92,7 +92,7 @@ Q 681.822 62.0856 681.822 69.8472
 L 681.822 182.9448 
 Q 681.822 190.7064 689.634 190.7064 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #f3f4f6; stroke: #2b2d42; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #f3f4f6; stroke: #2b2d42; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
     <path d="M 25.614 290.4984 
@@ -105,7 +105,7 @@ Q 17.802 214.5456 17.802 222.3072
 L 17.802 282.7368 
 Q 17.802 290.4984 25.614 290.4984 
 z
-" clip-path="url(#p6131f7e32b)" style="fill: #f9fafb; stroke: #9ca3af; stroke-width: 1.5; stroke-linejoin: miter"/>
+" clip-path="url(#pb604c5b918)" style="fill: #f9fafb; stroke: #9ca3af; stroke-width: 1.5; stroke-linejoin: miter"/>
    </g>
    <g id="text_1">
     <text style="font-weight: 700; font-size: 13.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="414.54" y="32.753137" transform="rotate(-0 414.54 32.753137)">Vision Inference Benchmark — System Architecture</text>
@@ -125,23 +125,23 @@ z
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(36.770109 166.879134)">MobileNetV3, CLIP ViT-B/32</text>
    </g>
    <g id="text_5">
-    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="258.3" y="88.685606" transform="rotate(-0 258.3 88.685606)">2. Batching &amp; Regions</text>
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="258.3" y="88.685606" transform="rotate(-0 258.3 88.685606)">2. Batching &amp; Workloads</text>
    </g>
    <g id="text_6">
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(201.061438 109.923087)">BBox Validation &amp; Clamping</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(235.979984 121.239087)">Strategies:</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(200.978797 132.555087)">• Sequential (golden parity)</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(202.623281 143.798697)">• Per-Image &amp; Cross-Image</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(204.623953 155.187087)">• Dynamic Micro-Batching</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(199.247188 121.239087)">Region Batching &amp; Adapters:</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(196.482891 132.555087)">• Sequential / Per- / Cross-Img</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(204.623953 143.871087)">• Dynamic Micro-Batching</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(201.181875 155.187087)">• Shared-Img + Focal Crops</text>
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(202.397781 166.503087)">OOM Backoff &amp; ID Ordering</text>
    </g>
    <g id="text_7">
-    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="431.28" y="88.685606" transform="rotate(-0 431.28 88.685606)">3. Inference Backends</text>
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="431.28" y="88.685606" transform="rotate(-0 431.28 88.685606)">3. Precision &amp; Backends</text>
    </g>
    <g id="text_8">
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(395.137219 110.717462)">Precision Policies:</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.835781 121.551072)">• FP32 (TF32 tracked) / INT8</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(379.336844 132.954837)">• FP16/BF16 AMP vs Cast</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.299578 109.923087)">Precision &amp; Adaptive Engine:</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(363.293672 121.551072)">• FP32 (TF32=False) / AMP / Cast</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.674344 133.349462)">• Confidence-Aware Fallback</text>
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(369.420609 144.183072)">Backends (No Silent Fallback):</text>
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(364.847188 155.187087)">• PyTorch Eager &amp; torch.compile</text>
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.357875 166.975228)">• ONNX Runtime CUDA / TRT</text>
@@ -169,11 +169,11 @@ z
     <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(700.931734 166.462728)">JSON / CSV / SVG / MD</text>
    </g>
    <g id="text_13">
-    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="414.54" y="241.145606" transform="rotate(-0 414.54 241.145606)">Reproducibility, Governance &amp; CLI Control Plane</text>
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="414.54" y="241.145606" transform="rotate(-0 414.54 241.145606)">Reproducibility, Provenance &amp; CLI Control Plane</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(167.153688 262.286994)">YAML Configs (quickstart / full_gpu / regions / profiling)   |   CLI: vision-bench doctor · run · regions · profile · report · data</text>
-    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(133.246047 273.602994)">Environment Snapshot (OS, CPU, GPU SM, Driver, CUDA, ORT Providers, TF32, Git SHA)   |   pytest Parity Suite + Ruff + GitHub Actions CI</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(75.52125 262.286994)">YAML Configs (quickstart / full_gpu / regions / profiling / adaptive / region_workload)   |   CLI: doctor · run · regions · profile · adaptive · workload · provenance · report</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(126.160094 273.602994)">Per-Run Provenance &amp; Suite Manifest (Run ID, Git SHA, Dirty Flag, SHA-256 Artifacts, TF32 State)   |   pytest Suite + Ruff + GitHub Actions CI</text>
    </g>
    <g id="patch_8">
     <path d="M 165.43782 126.396 
@@ -268,7 +268,7 @@ z
   </g>
  </g>
  <defs>
-  <clipPath id="p6131f7e32b">
+  <clipPath id="pb604c5b918">
    <rect x="7.2" y="7.2" width="814.68" height="299.376"/>
   </clipPath>
  </defs>

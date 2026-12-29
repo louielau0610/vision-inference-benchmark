@@ -1,0 +1,111 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261229T151757Z_eprofiling_f1295b",
+  "experiment_name": "exp_e_profiling",
+  "suite_name": "profiling",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-29T15:17:57.414957+00:00",
+  "completed_utc": "2026-12-29T15:19:01.517256+00:00",
+  "git_commit": "7c09f3c40982de2d8e9d0489b0b8206a626c9f58",
+  "git_dirty": false,
+  "git_status_note": "clean",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "resnet50"
+  ],
+  "weights_versions": {
+    "resnet50": "ResNet50_Weights.IMAGENET1K_V2"
+  },
+  "dataset": "imagenette_regions",
+  "dataset_fingerprint": "55f29bfb6c9eb6fe",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp16_amp"
+  ],
+  "measurement_protocol": {
+    "warmup_trials": 3,
+    "num_trials": 10,
+    "max_batch_size": 32,
+    "factorial_design": "2x2 (PIL_CPU/GPU_Tensor x NCHW/Channels_Last)"
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "profiling",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false
+    },
+    "profiling": {
+      "enabled": true,
+      "model": "resnet50",
+      "num_images": 8,
+      "regions_per_image": 32,
+      "max_batch_size": 32,
+      "precision": "fp16_amp",
+      "warmup_trials": 3,
+      "num_trials": 10,
+      "export_chrome_trace": false
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1413,
+      "sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 402,
+      "sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_e_profiling.json",
+      "run_relative_path": "exp_e_profiling.json",
+      "size_bytes": 82950,
+      "sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_e_profiling.csv",
+      "run_relative_path": "exp_e_profiling.csv",
+      "size_bytes": 2138,
+      "sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}
