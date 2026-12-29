@@ -81,4 +81,5 @@ class RegionInferenceResult:
     inference_ms: float
     total_ms: float
     peak_memory_mb: float
+    peak_reserved_mb: float = 0.0
     preprocessing_mode: str = "pil_cpu"

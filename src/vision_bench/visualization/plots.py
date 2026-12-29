@@ -11,6 +11,11 @@ import numpy as np
 import pandas as pd
 
 from vision_bench.logging_utils import get_logger
+from vision_bench.provenance import (
+    ProvenanceValidationReport,
+    load_suite_manifest,
+    validate_suite_manifest,
+)
 from vision_bench.visualization.architecture import generate_architecture_diagram
 from vision_bench.visualization.style import (
     PALETTE,
@@ -699,46 +704,93 @@ def plot_pareto_frontier(exp_a: dict[str, Any], out_dir: Path) -> list[Path]:
 
 
 def plot_profiling_ab(exp_e: dict[str, Any], out_dir: Path) -> list[Path]:
-    """Figure 9: Profiling Bottleneck Breakdown & Optimization A/B Comparison."""
-    ab = exp_e.get("ab_comparison", [])
+    """Figure 9: 2x2 Profiling Bottleneck Breakdown & Controlled Ablation."""
+    ab = exp_e.get("multitrial_benchmark_ablation") or exp_e.get("ab_comparison", [])
     if len(ab) < 2:
         return []
 
     apply_publication_style()
-    labels = [
-        v["variant"]
-        .replace("baseline_pil_cpu", "Baseline\n(PIL CPU + NCHW)")
-        .replace("opt_tensor_preprocess_channels_last", "Opt 2\n(GPU Crop + NHWC)")
-        .replace("opt_tensor_preprocess", "Opt 1\n(GPU Crop + Pinned)")
-        for v in ab
-    ]
+    label_map = {
+        "pil_nchw": "A: PIL CPU\n+ NCHW",
+        "pil_channels_last": "A2: PIL CPU\n+ NHWC",
+        "gpu_nchw": "B: GPU Tensor\n+ NCHW",
+        "gpu_channels_last": "C: GPU Tensor\n+ NHWC",
+        "baseline_pil_cpu": "Baseline\n(PIL CPU + NCHW)",
+        "opt_tensor_preprocess": "Opt 1\n(GPU Crop + Pinned)",
+        "opt_tensor_preprocess_channels_last": "Opt 2\n(GPU Crop + NHWC)",
+    }
+    labels = [label_map.get(v["variant"], v["variant"]) for v in ab]
     pre_ms = np.array([v["preprocess_ms_mean"] for v in ab], dtype=np.float64)
     inf_ms = np.array([v["inference_ms_mean"] for v in ab], dtype=np.float64)
-    other_ms = np.maximum(0.0, np.array([v["total_ms_mean"] for v in ab]) - pre_ms - inf_ms)
+    other_ms = np.array(
+        [
+            v.get(
+                "remaining_overhead_ms_mean",
+                max(0.0, v["total_ms_mean"] - v["preprocess_ms_mean"] - v["inference_ms_mean"]),
+            )
+            for v in ab
+        ],
+        dtype=np.float64,
+    )
     totals = np.array([v["total_ms_mean"] for v in ab], dtype=np.float64)
     speedups = [v["speedup_vs_baseline"] for v in ab]
 
-    fig, ax = plt.subplots(figsize=(7.4, 4.4))
+    fig, ax = plt.subplots(figsize=(8.4, 4.6))
     x = np.arange(len(ab))
     w = 0.52
 
-    ax.bar(x, pre_ms, width=w, label="Preprocess & H2D Transfer", color=PALETTE["orange"], edgecolor="#1F2937", linewidth=0.6)
-    ax.bar(x, inf_ms, width=w, bottom=pre_ms, label="Model Forward Pass", color=PALETTE["blue"], edgecolor="#1F2937", linewidth=0.6)
+    ax.bar(
+        x,
+        pre_ms,
+        width=w,
+        label="Preprocess & H2D Transfer",
+        color=PALETTE["orange"],
+        edgecolor="#1F2937",
+        linewidth=0.6,
+    )
+    ax.bar(
+        x,
+        inf_ms,
+        width=w,
+        bottom=pre_ms,
+        label="Model Forward Pass",
+        color=PALETTE["blue"],
+        edgecolor="#1F2937",
+        linewidth=0.6,
+    )
     if np.any(other_ms > 0.05):
-        ax.bar(x, other_ms, width=w, bottom=pre_ms + inf_ms, label="Host Orchestration / Sort", color=PALETTE["gray"], edgecolor="#1F2937", linewidth=0.6)
+        ax.bar(
+            x,
+            other_ms,
+            width=w,
+            bottom=pre_ms + inf_ms,
+            label="Remaining Pipeline Overhead",
+            color=PALETTE["gray"],
+            edgecolor="#1F2937",
+            linewidth=0.6,
+        )
 
     for i, (tot, sp) in enumerate(zip(totals, speedups, strict=True)):
         tag = f"{tot:.1f} ms\n({sp:.2f}×)" if i > 0 else f"{tot:.1f} ms\n(1.00×)"
-        ax.text(i, tot + max(totals) * 0.02, tag, ha="center", va="bottom", fontsize=9.0, fontweight="bold")
+        ax.text(
+            i,
+            tot + max(totals) * 0.02,
+            tag,
+            ha="center",
+            va="bottom",
+            fontsize=8.8,
+            fontweight="bold",
+        )
 
     ax.set_xticks(x)
     ax.set_xticklabels(labels)
-    ax.set_ylim(0, max(totals) * 1.22)
-    ax.set_ylabel("End-to-End Latency (ms)")
+    ax.set_ylim(0, max(totals) * 1.24)
+    ax.set_ylabel("Multi-Trial Mean End-to-End Latency (ms)")
     wk = exp_e.get("workload", {})
+    n_trials = ab[0].get("num_trials", "?")
     ax.set_title(
-        f"Profiling-Driven Optimization: {_lbl(MODEL_LABELS, exp_e.get('model', ''))} "
-        f"({wk.get('total_regions', '?')} regions, {exp_e.get('precision', '')})"
+        f"2×2 Controlled Ablation: {_lbl(MODEL_LABELS, exp_e.get('model', ''))} "
+        f"({wk.get('total_regions', '?')} regions, {exp_e.get('precision', '')}, K={n_trials} trials)"
     )
     ax.legend(loc="upper right")
     fig.tight_layout()
@@ -754,9 +806,40 @@ def _write_markdown_report(
     exp_c: dict[str, Any] | None,
     exp_d: dict[str, Any] | None,
     exp_e: dict[str, Any] | None,
+    provenance_audit: ProvenanceValidationReport | None = None,
+    exp_f: dict[str, Any] | None = None,
+    exp_f2: dict[str, Any] | None = None,
 ) -> Path:
     """Generate a traceable Markdown summary report from raw JSON results."""
     lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
+
+    if provenance_audit is not None:
+        lines.extend(["## Provenance & Reproducibility Audit", ""])
+        lines.append(
+            f"- **Suite Manifest Present**: {provenance_audit.has_suite_manifest} | **Integrity Valid**: {provenance_audit.is_valid}"
+        )
+        if provenance_audit.experiment_summaries:
+            lines.append("")
+            lines.append("| Experiment | Run ID | Origin | Device | Seed | Git Commit | Dirty | Timestamp (UTC) |")
+            lines.append("|---|---|---|---|---:|---|---|---|")
+            for ename, s in sorted(provenance_audit.experiment_summaries.items()):
+                commit_disp = str(s.get("git_commit") or "unknown")[:12]
+                lines.append(
+                    f"| {ename} | `{s.get('run_id')}` | {s.get('provenance_origin')} | "
+                    f"{s.get('device')} | {s.get('seed')} | `{commit_disp}` | "
+                    f"{s.get('git_dirty')} | {s.get('timestamp_utc')} |"
+                )
+        if provenance_audit.warnings:
+            lines.append("")
+            lines.append("### Provenance Warnings")
+            for w in provenance_audit.warnings:
+                lines.append(f"- {w}")
+        if provenance_audit.errors:
+            lines.append("")
+            lines.append("### Provenance Integrity Errors")
+            for e in provenance_audit.errors:
+                lines.append(f"- **ERROR**: {e}")
+        lines.append("")
 
     if env:
         lines.extend(
@@ -849,19 +932,43 @@ def _write_markdown_report(
         lines.append("")
 
     if exp_e:
-        lines.extend(["## Experiment E — Performance Profiling & Optimization", ""])
+        lines.extend(["## Experiment E — Performance Profiling & 2×2 Controlled Ablation", ""])
         lines.append(exp_e.get("bottleneck_diagnosis", ""))
         lines.append("")
-        lines.append("| Variant | Total (ms) | Preprocess (ms) | Forward (ms) | Regions/s | Speedup | Peak Mem (MiB) | Top-1 Agree vs Baseline |")
-        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
-        for v in exp_e.get("ab_comparison", []):
-            p = v["numerical_parity_vs_baseline"]
+        ab_rows = exp_e.get("multitrial_benchmark_ablation") or exp_e.get("ab_comparison", [])
+        lines.append(
+            "| Variant | Total (ms) | Preprocess (ms) | Forward (ms) | Overhead (ms) | Regions/s | Speedup | Peak Mem (MiB) | Top-1 Agree vs Baseline |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for v in ab_rows:
+            agree = v.get("top1_agreement_vs_baseline")
+            if agree is None and "numerical_parity_vs_baseline" in v:
+                agree = v["numerical_parity_vs_baseline"]["top1_agreement"]
+            ovh = v.get(
+                "remaining_overhead_ms_mean",
+                max(0.0, v["total_ms_mean"] - v["preprocess_ms_mean"] - v["inference_ms_mean"]),
+            )
             lines.append(
                 f"| {v['variant']} | {v['total_ms_mean']:.2f} ± {v['total_ms_std']:.2f} | "
-                f"{v['preprocess_ms_mean']:.2f} | {v['inference_ms_mean']:.2f} | "
+                f"{v['preprocess_ms_mean']:.2f} | {v['inference_ms_mean']:.2f} | {ovh:.2f} | "
                 f"{v['regions_per_sec_mean']:.1f} | {v['speedup_vs_baseline']:.2f}× | "
-                f"{v['peak_memory_mb']:.1f} | {p['top1_agreement'] * 100:.2f}% |"
+                f"{v['peak_memory_mb']:.1f} | {(agree or 0.0) * 100:.2f}% |"
             )
+        pw = exp_e.get("pairwise_parity", {})
+        if pw:
+            lines.extend(["", "### Complete Pairwise Numerical Parity Attribution", ""])
+            lines.append(
+                "| Comparison Pair | Regions | Flips | Top-1 Agree (%) | Top-5 Overlap | Logit MAE | Max Abs Diff | RMSE | Cos Sim | KL Div |"
+            )
+            lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+            for pair_key, aud in pw.items():
+                lines.append(
+                    f"| {pair_key} | {aud['num_evaluated_regions']} | {aud['top1_flip_count']} | "
+                    f"{aud['top1_agreement'] * 100:.2f} | {aud['top5_overlap_mean']:.4f} | "
+                    f"{aud['mean_abs_logit_diff']:.6f} | {aud['max_abs_logit_diff']:.5f} | "
+                    f"{aud['logit_rmse']:.6f} | {aud['cosine_similarity_mean']:.6f} | "
+                    f"{aud['kl_divergence_mean']:.8f} |"
+                )
         lines.append("")
 
     if figures:
@@ -884,7 +991,26 @@ def generate_all_reports_and_figures(
     if not in_path.exists():
         raise FileNotFoundError(f"Results directory not found: {in_path}")
 
-    # Support pointing at either a run dir (results/full_gpu) or top-level results/
+    # Validate suite manifest provenance and resolve active artifact paths via manifest when present
+    provenance_audit = validate_suite_manifest(in_path)
+    manifest_exps: dict[str, Any] = (
+        load_suite_manifest(in_path).get("experiments", {})
+        if provenance_audit.has_suite_manifest
+        else {}
+    )
+
+    def _find_experiment(exp_key: str, fname: str) -> Path | None:
+        entry = manifest_exps.get(exp_key)
+        if isinstance(entry, dict) and entry.get("primary_artifact"):
+            cand = in_path / str(entry["primary_artifact"])
+            if cand.exists():
+                return cand
+        direct = in_path / fname
+        if direct.exists():
+            return direct
+        matches = sorted(in_path.rglob(fname), key=lambda p: p.stat().st_mtime, reverse=True)
+        return matches[0] if matches else None
+
     def _find_file(fname: str) -> Path | None:
         direct = in_path / fname
         if direct.exists():
@@ -893,11 +1019,13 @@ def generate_all_reports_and_figures(
         return matches[0] if matches else None
 
     env = _load_json_if_exists(p) if (p := _find_file("environment.json")) else None
-    exp_a = _load_json_if_exists(p) if (p := _find_file("exp_a_batch_scaling.json")) else None
-    exp_b = _load_json_if_exists(p) if (p := _find_file("exp_b_precision_reliability.json")) else None
-    exp_c = _load_json_if_exists(p) if (p := _find_file("exp_c_region_batching.json")) else None
-    exp_d = _load_json_if_exists(p) if (p := _find_file("exp_d_backend_comparison.json")) else None
-    exp_e = _load_json_if_exists(p) if (p := _find_file("exp_e_profiling.json")) else None
+    exp_a = _load_json_if_exists(p) if (p := _find_experiment("exp_a_batch_scaling", "exp_a_batch_scaling.json")) else None
+    exp_b = _load_json_if_exists(p) if (p := _find_experiment("exp_b_precision_reliability", "exp_b_precision_reliability.json")) else None
+    exp_c = _load_json_if_exists(p) if (p := _find_experiment("exp_c_region_batching", "exp_c_region_batching.json")) else None
+    exp_d = _load_json_if_exists(p) if (p := _find_experiment("exp_d_backend_comparison", "exp_d_backend_comparison.json")) else None
+    exp_e = _load_json_if_exists(p) if (p := _find_experiment("exp_e_profiling", "exp_e_profiling.json")) else None
+    exp_f = _load_json_if_exists(p) if (p := _find_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
+    exp_f2 = _load_json_if_exists(p) if (p := _find_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
 
     out_figs = Path(figures_dir) if figures_dir is not None else (in_path / "figures")
     out_figs.mkdir(parents=True, exist_ok=True)
@@ -929,6 +1057,9 @@ def generate_all_reports_and_figures(
         exp_c=exp_c,
         exp_d=exp_d,
         exp_e=exp_e,
+        provenance_audit=provenance_audit,
+        exp_f=exp_f,
+        exp_f2=exp_f2,
     )
     logger.info("Generated %d figure files and report at %s", len(generated), report_path)
     return report_path, generated

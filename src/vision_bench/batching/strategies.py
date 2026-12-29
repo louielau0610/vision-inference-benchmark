@@ -62,6 +62,235 @@ def _is_oom_error(exc: BaseException) -> bool:
     return "out of memory" in msg or "cuda error: out of memory" in msg
 
 
+@dataclass
+class FlippedRegionRecord:
+    """Traceable per-region record when two runs disagree on Top-1 predicted class."""
+
+    image_id: str
+    region_id: str
+    original_index: int
+    bbox_xyxy: list[int] | None
+    ref_top1_class: int
+    cand_top1_class: int
+    ref_confidence_margin: float
+    cand_confidence_margin: float
+    logit_diff_ref_class: float
+    logit_diff_cand_class: float
+    region_logit_mae: float
+    region_logit_max_abs_diff: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class DetailedRegionParityAudit:
+    """Complete numerical, distributional, and flip-set parity comparison between two runs."""
+
+    pair_name: str
+    reference_label: str
+    candidate_label: str
+    num_evaluated_regions: int
+    missing_predictions: int
+    extra_predictions: int
+    id_mapping_exact: bool
+    ordering_exact: bool
+    top1_agreement: float
+    top1_flip_count: int
+    top5_overlap_mean: float
+    mean_abs_logit_diff: float
+    max_abs_logit_diff: float
+    logit_rmse: float
+    cosine_similarity_mean: float
+    cosine_similarity_min: float
+    kl_divergence_mean: float
+    kl_divergence_max: float
+    flipped_region_ids: list[str]
+    flipped_regions: list[FlippedRegionRecord]
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["flipped_regions"] = [r.to_dict() for r in self.flipped_regions]
+        return d
+
+
+def _softmax_and_log_softmax_f64(logits: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x = logits.astype(np.float64)
+    shifted = x - np.max(x, axis=1, keepdims=True)
+    lse = np.log(np.sum(np.exp(shifted), axis=1, keepdims=True))
+    log_p = shifted - lse
+    return np.exp(log_p), log_p
+
+
+def verify_region_parity_detailed(
+    reference: RegionInferenceResult,
+    candidate: RegionInferenceResult,
+    reference_label: str,
+    candidate_label: str,
+    bbox_by_index: dict[int, tuple[int, int, int, int]] | None = None,
+) -> DetailedRegionParityAudit:
+    """Compute complete numerical, distributional, and traceable flip-set parity between two runs."""
+    ref_preds = reference.predictions
+    cand_preds = candidate.predictions
+
+    ref_keys = [(p.image_id, p.region_id, p.original_index) for p in ref_preds]
+    cand_keys = [(p.image_id, p.region_id, p.original_index) for p in cand_preds]
+
+    ref_key_set = set(ref_keys)
+    cand_key_set = set(cand_keys)
+    missing = len(ref_key_set - cand_key_set)
+    extra = len(cand_key_set - ref_key_set)
+    ordering_exact = ref_keys == cand_keys
+    id_mapping_exact = ref_key_set == cand_key_set and len(ref_keys) == len(cand_keys)
+
+    cand_map = {(p.image_id, p.region_id, p.original_index): p for p in cand_preds}
+    matched_ref: list[RegionPrediction] = []
+    matched_cand: list[RegionPrediction] = []
+    for rp in ref_preds:
+        key = (rp.image_id, rp.region_id, rp.original_index)
+        if key in cand_map:
+            matched_ref.append(rp)
+            matched_cand.append(cand_map[key])
+
+    n = len(matched_ref)
+    if n == 0:
+        return DetailedRegionParityAudit(
+            pair_name=f"{reference_label}_vs_{candidate_label}",
+            reference_label=reference_label,
+            candidate_label=candidate_label,
+            num_evaluated_regions=0,
+            missing_predictions=missing,
+            extra_predictions=extra,
+            id_mapping_exact=id_mapping_exact,
+            ordering_exact=ordering_exact,
+            top1_agreement=1.0 if len(ref_preds) == 0 else 0.0,
+            top1_flip_count=0,
+            top5_overlap_mean=1.0 if len(ref_preds) == 0 else 0.0,
+            mean_abs_logit_diff=0.0,
+            max_abs_logit_diff=0.0,
+            logit_rmse=0.0,
+            cosine_similarity_mean=1.0,
+            cosine_similarity_min=1.0,
+            kl_divergence_mean=0.0,
+            kl_divergence_max=0.0,
+            flipped_region_ids=[],
+            flipped_regions=[],
+        )
+
+    ref_logits = np.stack([p.logits for p in matched_ref], axis=0).astype(np.float64)
+    cand_logits = np.stack([p.logits for p in matched_cand], axis=0).astype(np.float64)
+    num_classes = ref_logits.shape[1]
+
+    diff = cand_logits - ref_logits
+    abs_diff = np.abs(diff)
+    mae = float(np.mean(abs_diff))
+    max_ae = float(np.max(abs_diff))
+    rmse = float(np.sqrt(np.mean(diff * diff)))
+
+    ref_norm = np.linalg.norm(ref_logits, axis=1)
+    cand_norm = np.linalg.norm(cand_logits, axis=1)
+    cos_sim = np.clip(
+        np.sum(ref_logits * cand_logits, axis=1) / np.maximum(ref_norm * cand_norm, 1e-12),
+        -1.0,
+        1.0,
+    )
+
+    p_ref, log_p_ref = _softmax_and_log_softmax_f64(ref_logits)
+    p_cand, log_p_cand = _softmax_and_log_softmax_f64(cand_logits)
+    kl_per = np.maximum(np.sum(p_ref * (log_p_ref - log_p_cand), axis=1), 0.0)
+
+    ref_sorted_p = np.sort(p_ref, axis=1)
+    cand_sorted_p = np.sort(p_cand, axis=1)
+    ref_margins = (
+        ref_sorted_p[:, -1] - ref_sorted_p[:, -2] if num_classes >= 2 else ref_sorted_p[:, -1]
+    )
+    cand_margins = (
+        cand_sorted_p[:, -1] - cand_sorted_p[:, -2] if num_classes >= 2 else cand_sorted_p[:, -1]
+    )
+
+    k = min(5, num_classes)
+    ref_topk = np.argsort(-ref_logits, axis=1)[:, :k]
+    cand_topk = np.argsort(-cand_logits, axis=1)[:, :k]
+    top5_overlap = float(
+        np.mean([len(set(ref_topk[i]).intersection(set(cand_topk[i]))) / k for i in range(n)])
+    )
+
+    flipped_ids: list[str] = []
+    flipped_records: list[FlippedRegionRecord] = []
+    for i, (rp, cp) in enumerate(zip(matched_ref, matched_cand, strict=True)):
+        if rp.top1_class != cp.top1_class:
+            flipped_ids.append(f"{rp.image_id}::{rp.region_id}")
+            bbox = (
+                list(bbox_by_index[rp.original_index])
+                if bbox_by_index and rp.original_index in bbox_by_index
+                else None
+            )
+            flipped_records.append(
+                FlippedRegionRecord(
+                    image_id=rp.image_id,
+                    region_id=rp.region_id,
+                    original_index=rp.original_index,
+                    bbox_xyxy=bbox,
+                    ref_top1_class=int(rp.top1_class),
+                    cand_top1_class=int(cp.top1_class),
+                    ref_confidence_margin=float(ref_margins[i]),
+                    cand_confidence_margin=float(cand_margins[i]),
+                    logit_diff_ref_class=float(diff[i, rp.top1_class]),
+                    logit_diff_cand_class=float(diff[i, cp.top1_class]),
+                    region_logit_mae=float(np.mean(abs_diff[i])),
+                    region_logit_max_abs_diff=float(np.max(abs_diff[i])),
+                )
+            )
+
+    flip_count = len(flipped_records)
+    return DetailedRegionParityAudit(
+        pair_name=f"{reference_label}_vs_{candidate_label}",
+        reference_label=reference_label,
+        candidate_label=candidate_label,
+        num_evaluated_regions=n,
+        missing_predictions=missing,
+        extra_predictions=extra,
+        id_mapping_exact=id_mapping_exact,
+        ordering_exact=ordering_exact,
+        top1_agreement=float(1.0 - flip_count / n),
+        top1_flip_count=flip_count,
+        top5_overlap_mean=top5_overlap,
+        mean_abs_logit_diff=mae,
+        max_abs_logit_diff=max_ae,
+        logit_rmse=rmse,
+        cosine_similarity_mean=float(np.mean(cos_sim)),
+        cosine_similarity_min=float(np.min(cos_sim)),
+        kl_divergence_mean=float(np.mean(kl_per)),
+        kl_divergence_max=float(np.max(kl_per)),
+        flipped_region_ids=flipped_ids,
+        flipped_regions=flipped_records,
+    )
+
+
+def compare_flip_sets(
+    first: DetailedRegionParityAudit,
+    second: DetailedRegionParityAudit,
+) -> dict[str, Any]:
+    """Directly compare flipped region sets to verify whether equal flip counts reflect identical regions."""
+    s1 = set(first.flipped_region_ids)
+    s2 = set(second.flipped_region_ids)
+    shared = sorted(s1 & s2)
+    only_first = sorted(s1 - s2)
+    only_second = sorted(s2 - s1)
+    union_len = len(s1 | s2)
+    return {
+        "first_pair": first.pair_name,
+        "second_pair": second.pair_name,
+        "first_flip_count": len(s1),
+        "second_flip_count": len(s2),
+        "shared_flip_count": len(shared),
+        "only_in_first": only_first,
+        "only_in_second": only_second,
+        "identical_flip_set": s1 == s2,
+        "jaccard_similarity": (len(shared) / union_len) if union_len > 0 else 1.0,
+    }
+
+
 def verify_region_parity(
     reference: RegionInferenceResult,
     candidate: RegionInferenceResult,
@@ -389,7 +618,7 @@ class RegionBatchEngine:
 
         if not valid_regions:
             t_total1 = time.perf_counter()
-            peak_alloc, _ = get_peak_memory_mb(self.device)
+            peak_alloc, peak_res = get_peak_memory_mb(self.device)
             return RegionInferenceResult(
                 strategy=strategy,
                 predictions=[],
@@ -402,6 +631,7 @@ class RegionBatchEngine:
                 inference_ms=0.0,
                 total_ms=(t_total1 - t_total0) * 1000.0,
                 peak_memory_mb=peak_alloc,
+                peak_reserved_mb=peak_res,
                 preprocessing_mode=self.preprocessing_mode,
             )
 
@@ -453,7 +683,7 @@ class RegionBatchEngine:
         predictions.sort(key=lambda p: p.original_index)
         cuda_sync(self.device)
         t_total1 = time.perf_counter()
-        peak_alloc, _ = get_peak_memory_mb(self.device)
+        peak_alloc, peak_res = get_peak_memory_mb(self.device)
 
         return RegionInferenceResult(
             strategy=strategy,
@@ -467,5 +697,6 @@ class RegionBatchEngine:
             inference_ms=total_inf_ms,
             total_ms=(t_total1 - t_total0) * 1000.0,
             peak_memory_mb=peak_alloc,
+            peak_reserved_mb=peak_res,
             preprocessing_mode=self.preprocessing_mode,
         )
