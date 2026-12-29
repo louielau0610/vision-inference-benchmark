@@ -1,0 +1,63 @@
+# Fast CPU/GPU smoke benchmark (~1 min on CPU, zero external dataset download required)
+name: quickstart
+seed: 42
+device: auto
+pretrained: false
+allow_tf32: false
+randomize_order: true
+output_dir: results/quickstart
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: true
+  models: [mobilenet_v3_large]
+  batch_sizes: [1, 2, 4, 8]
+  precisions: [fp32]
+  warmup_iters: 2
+  timed_iters: 5
+  num_trials: 3
+  input_size: 224
+  include_e2e_transfer: false
+
+precision_reliability:
+  enabled: true
+  models: [mobilenet_v3_large]
+  precisions: [fp32, bf16_amp]
+  dataset: synthetic
+  max_samples: 32
+  batch_size: 16
+
+region_batching:
+  enabled: true
+  models: [mobilenet_v3_large]
+  strategies: [sequential, per_image, cross_image, dynamic_microbatch]
+  regions_per_image: [1, 4, 8]
+  num_images: 3
+  max_batch_size: 8
+  precision: fp32
+  warmup_trials: 1
+  num_trials: 3
+  dataset: synthetic_regions
+
+backend_comparison:
+  enabled: true
+  models: [mobilenet_v3_large]
+  backends: [pytorch_eager, onnxruntime]
+  batch_sizes: [1, 4]
+  precisions: [fp32]
+  warmup_iters: 2
+  timed_iters: 5
+  num_trials: 3
+  strict_no_cpu_fallback: true
+
+profiling:
+  enabled: true
+  model: mobilenet_v3_large
+  num_images: 3
+  regions_per_image: 8
+  max_batch_size: 8
+  precision: fp32
+  warmup_trials: 1
+  num_trials: 3
+  export_chrome_trace: false

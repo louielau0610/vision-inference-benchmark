@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vision-inference-benchmark"
+version = "0.1.0"
+description = "Reproducible benchmarking framework for studying batching, numerical precision, region-level micro-batching, and inference backends on vision models."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Vision Inference Benchmark Maintainers" }
+]
+keywords = ["pytorch", "computer-vision", "inference", "benchmark", "onnxruntime", "tensorrt", "batching", "mixed-precision"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.11",
+    "matplotlib>=3.7",
+    "Pillow>=10.0",
+    "PyYAML>=6.0",
+    "psutil>=5.9",
+    "torch>=2.1",
+    "torchvision>=0.16",
+]
+
+[project.optional-dependencies]
+onnx = [
+    "onnx>=1.15",
+    "onnxruntime>=1.17",
+]
+onnx-gpu = [
+    "onnx>=1.15",
+    "onnxruntime-gpu>=1.17",
+]
+clip = [
+    "open_clip_torch>=2.24",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=4.1",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+vision-bench = "vision_bench.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "gpu: tests that require a CUDA-capable GPU",
+    "slow: longer integration tests",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

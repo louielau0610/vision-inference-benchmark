@@ -1,0 +1,35 @@
+# Experiment C: Region-Level Batched Inference (Sequential / Per-Image / Cross-Image / Dynamic)
+name: regions
+seed: 42
+device: auto
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/full_gpu
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: true
+  models: [resnet50, vit_b_16]
+  strategies: [sequential, per_image, cross_image, dynamic_microbatch]
+  regions_per_image: [1, 4, 8, 16, 32, 64]
+  num_images: 8
+  max_batch_size: 32
+  precision: fp32
+  warmup_trials: 2
+  num_trials: 5
+  dataset: coco_regions
+  input_size: 224
+
+backend_comparison:
+  enabled: false
+
+profiling:
+  enabled: false

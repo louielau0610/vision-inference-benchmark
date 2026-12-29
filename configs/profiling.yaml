@@ -1,0 +1,33 @@
+# Experiment E: torch.profiler Bottleneck Diagnosis & Controlled Optimization A/B Study
+name: profiling
+seed: 42
+device: auto
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/full_gpu
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: false
+
+backend_comparison:
+  enabled: false
+
+profiling:
+  enabled: true
+  model: resnet50
+  num_images: 8
+  regions_per_image: 32
+  max_batch_size: 32
+  precision: fp16_amp
+  warmup_trials: 3
+  num_trials: 10
+  export_chrome_trace: false
