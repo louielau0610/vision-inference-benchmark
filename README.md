@@ -275,7 +275,7 @@ Controlled 10-trial interleaved A/B/C comparison ([exp_e_profiling.json](results
 
 - Full step-by-step commands: [docs/reproducibility.md](docs/reproducibility.md)
 - GPU shell scripts: [scripts/run_all_gpu.sh](scripts/run_all_gpu.sh) and [scripts/run_all_gpu.ps1](scripts/run_all_gpu.ps1)
-- Colab / Kaggle notebook: [notebooks/colab_gpu_benchmark.ipynb](notebooks/colab_gpu_benchmark.ipynb)
+- Colab / Kaggle notebook: [notebooks/colab_gpu_benchmark.ipynb](notebooks/colab_gpu_benchmark.ipynb) ([Open in Google Colab](https://colab.research.google.com/github/louielau0610/vision-inference-benchmark/blob/main/notebooks/colab_gpu_benchmark.ipynb))
 - Raw machine-readable outputs: [results/full_gpu/](results/full_gpu/) (`environment.json`, `config_resolved.json`, `exp_a..e`, `report.md`)
 - Regenerating all 10 SVG + PNG figures offline requires zero GPU compute:
   ```bash
