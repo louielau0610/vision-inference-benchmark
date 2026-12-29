@@ -64,6 +64,8 @@ class EnvironmentReport:
     open_clip_version: str | None = None
     git_commit: str | None = None
     git_dirty: bool | None = None
+    git_branch: str | None = None
+    git_status_note: str = "unknown"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -167,26 +169,64 @@ def _check_torch_compile_support() -> tuple[bool, str]:
     return True, "torch.compile available"
 
 
-def _detect_git_info(cwd: Path | None = None) -> tuple[str | None, bool | None]:
-    work_dir = str(cwd or Path.cwd())
+def _detect_git_info(cwd: Path | None = None) -> tuple[str | None, bool | None, str | None, str]:
+    """Inspect git SHA, dirty status, and branch with explicit unborn/non-repo diagnostics."""
+    candidates = [cwd or Path.cwd(), Path(__file__).resolve().parents[2]]
+    repo_dir: Path | None = None
+    for cand in candidates:
+        try:
+            top = subprocess.check_output(
+                ["git", "rev-parse", "--show-toplevel"],
+                cwd=str(cand),
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            ).strip()
+            if top:
+                repo_dir = Path(top)
+                break
+        except Exception:
+            continue
+
+    if repo_dir is None:
+        return None, None, None, "not_a_git_repo"
+
+    branch: str | None = None
+    try:
+        branch = subprocess.check_output(
+            ["git", "symbolic-ref", "--short", "HEAD"],
+            cwd=str(repo_dir),
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        ).strip()
+    except Exception:
+        branch = None
+
     try:
         commit = subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=work_dir,
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_dir),
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=3,
         ).strip()
+    except Exception:
+        # Repository initialized but no commits exist yet
+        return None, True, branch, "unborn_head"
+
+    try:
         status = subprocess.check_output(
             ["git", "status", "--porcelain"],
-            cwd=work_dir,
+            cwd=str(repo_dir),
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=3,
         ).strip()
-        return commit, bool(status)
+        dirty = bool(status)
+        return commit, dirty, branch, ("dirty" if dirty else "clean")
     except Exception:
-        return None, None
+        return commit, None, branch, "status_unavailable"
 
 
 def collect_environment_info(work_dir: Path | None = None) -> EnvironmentReport:
@@ -216,7 +256,7 @@ def collect_environment_info(work_dir: Path | None = None) -> EnvironmentReport:
             )
 
     compile_ok, compile_note = _check_torch_compile_support()
-    git_commit, git_dirty = _detect_git_info(work_dir)
+    git_commit, git_dirty, git_branch, git_status_note = _detect_git_info(work_dir)
 
     tf32_matmul = bool(torch.backends.cuda.matmul.allow_tf32) if cuda_available else False
     tf32_cudnn = bool(torch.backends.cudnn.allow_tf32) if cuda_available else False
@@ -252,6 +292,8 @@ def collect_environment_info(work_dir: Path | None = None) -> EnvironmentReport:
         open_clip_version=_safe_version("open_clip"),
         git_commit=git_commit,
         git_dirty=git_dirty,
+        git_branch=git_branch,
+        git_status_note=git_status_note,
     )
 
 
@@ -299,5 +341,9 @@ def format_doctor_report(report: EnvironmentReport) -> str:
         ]
     )
     if report.git_commit:
-        lines.append(f"Git Commit      : {report.git_commit} (dirty={report.git_dirty})")
+        lines.append(
+            f"Git Commit      : {report.git_commit[:12]} (branch={report.git_branch}, status={report.git_status_note})"
+        )
+    else:
+        lines.append(f"Git Commit      : none ({report.git_status_note})")
     return "\n".join(lines)
