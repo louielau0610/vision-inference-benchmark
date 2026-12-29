@@ -1,0 +1,934 @@
+"""Publication-grade benchmark plotting suite and Markdown report generator."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from vision_bench.logging_utils import get_logger
+from vision_bench.visualization.architecture import generate_architecture_diagram
+from vision_bench.visualization.style import (
+    PALETTE,
+    SERIES_COLORS,
+    SERIES_MARKERS,
+    apply_publication_style,
+    save_figure,
+)
+
+logger = get_logger("visualization.plots")
+
+MODEL_LABELS = {
+    "resnet50": "ResNet-50",
+    "vit_b_16": "ViT-B/16",
+    "mobilenet_v3_large": "MobileNetV3-L",
+    "clip_vit_b_32": "CLIP ViT-B/32",
+}
+
+PRECISION_LABELS = {
+    "fp32": "FP32 (No TF32)",
+    "fp32_tf32": "FP32 (TF32)",
+    "fp16_amp": "FP16 AMP",
+    "bf16_amp": "BF16 AMP",
+    "fp16_cast": "FP16 Cast",
+    "bf16_cast": "BF16 Cast",
+    "int8_dynamic": "INT8 Dynamic",
+}
+
+STRATEGY_LABELS = {
+    "sequential": "Sequential (B=1)",
+    "per_image": "Per-Image Batch",
+    "cross_image": "Cross-Image Batch",
+    "dynamic_microbatch": "Dynamic Micro-Batch",
+}
+
+BACKEND_LABELS = {
+    "pytorch_eager": "PyTorch Eager",
+    "onnxruntime": "ONNX Runtime",
+    "torch_compile": "torch.compile",
+    "tensorrt": "TensorRT",
+}
+
+
+def _lbl(mapping: dict[str, str], key: str) -> str:
+    return mapping.get(key, key)
+
+
+def _load_json_if_exists(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _compute_pareto_indices(latencies: np.ndarray, throughputs: np.ndarray) -> list[int]:
+    """Find indices on the Pareto frontier (minimize latency, maximize throughput)."""
+    order = np.argsort(latencies)
+    frontier: list[int] = []
+    best_tp = -1.0
+    for idx in order:
+        if throughputs[idx] > best_tp:
+            frontier.append(int(idx))
+            best_tp = float(throughputs[idx])
+    return frontier
+
+
+def plot_throughput_vs_batch_size(exp_a: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 1: Throughput (images/sec) vs Batch Size with bootstrap 95% CIs."""
+    ok = [r for r in exp_a.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    models = list(dict.fromkeys(df["model"].tolist()))
+    fig, axes = plt.subplots(1, len(models), figsize=(5.8 * len(models), 4.3), squeeze=False)
+    axes_flat = axes[0]
+
+    sat = exp_a.get("saturation_analysis", {})
+
+    for ax, model in zip(axes_flat, models, strict=True):
+        sub_m = df[df["model"] == model]
+        precisions = list(dict.fromkeys(sub_m["precision"].tolist()))
+        for idx, prec in enumerate(precisions):
+            sub = sub_m[sub_m["precision"] == prec].sort_values("batch_size")
+            x = sub["batch_size"].to_numpy()
+            y = sub["throughput_mean_ips"].to_numpy()
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+
+            if sub["throughput_ci95_low"].notna().all():
+                yerr_low = np.maximum(0.0, y - sub["throughput_ci95_low"].to_numpy())
+                yerr_high = np.maximum(0.0, sub["throughput_ci95_high"].to_numpy() - y)
+                ax.errorbar(
+                    x,
+                    y,
+                    yerr=[yerr_low, yerr_high],
+                    label=_lbl(PRECISION_LABELS, prec),
+                    color=color,
+                    marker=marker,
+                    linewidth=2.0,
+                )
+            else:
+                ax.plot(x, y, label=_lbl(PRECISION_LABELS, prec), color=color, marker=marker)
+
+            # Mark saturation batch size
+            sat_info = sat.get(f"{model}__{prec}", {})
+            sat_bs = sat_info.get("saturation_batch_size")
+            if sat_bs is not None and sat_bs in set(x.tolist()):
+                sat_y = float(sub[sub["batch_size"] == sat_bs]["throughput_mean_ips"].iloc[0])
+                ax.scatter([sat_bs], [sat_y], s=110, facecolors="none", edgecolors=color, linewidths=1.8, zorder=5)
+
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(sorted(sub_m["batch_size"].unique()))
+        ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Batch Size (log₂ scale)")
+        ax.set_ylabel("Throughput (images / sec)")
+        ax.set_title(f"{_lbl(MODEL_LABELS, model)}")
+        ax.legend(loc="best")
+
+    fig.suptitle(
+        "Throughput vs. Batch Size (Error Bars: Bootstrap 95% CI; Rings: Saturation Onset)",
+        fontsize=12,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig1_throughput_vs_batch_size")
+
+
+def plot_latency_vs_batch_size(exp_a: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 2: Batch Latency and Amortized Per-Image Latency vs Batch Size."""
+    ok = [r for r in exp_a.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    models = list(dict.fromkeys(df["model"].tolist()))
+    fig, axes = plt.subplots(2, len(models), figsize=(5.2 * len(models), 7.2), squeeze=False)
+
+    for col, model in enumerate(models):
+        sub_m = df[df["model"] == model]
+        precisions = list(dict.fromkeys(sub_m["precision"].tolist()))
+        ax_batch = axes[0, col]
+        ax_amort = axes[1, col]
+
+        for idx, prec in enumerate(precisions):
+            sub = sub_m[sub_m["precision"] == prec].sort_values("batch_size")
+            x = sub["batch_size"].to_numpy()
+            y_lat = sub["latency_ms_mean"].to_numpy()
+            y_amort = sub["amortized_ms_per_image"].to_numpy()
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+            lbl = _lbl(PRECISION_LABELS, prec)
+
+            if sub["latency_ms_ci95_low"].notna().all():
+                el = np.maximum(0.0, y_lat - sub["latency_ms_ci95_low"].to_numpy())
+                eh = np.maximum(0.0, sub["latency_ms_ci95_high"].to_numpy() - y_lat)
+                ax_batch.errorbar(x, y_lat, yerr=[el, eh], label=lbl, color=color, marker=marker)
+            else:
+                ax_batch.plot(x, y_lat, label=lbl, color=color, marker=marker)
+            ax_amort.plot(x, y_amort, label=lbl, color=color, marker=marker)
+
+        all_bs = sorted(sub_m["batch_size"].unique())
+        for ax in (ax_batch, ax_amort):
+            ax.set_xscale("log", base=2)
+            ax.set_xticks(all_bs)
+            ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+            ax.set_ylim(bottom=0)
+
+        ax_batch.set_title(f"{_lbl(MODEL_LABELS, model)} — Batch Latency")
+        ax_amort.set_title(f"{_lbl(MODEL_LABELS, model)} — Amortized Latency")
+        ax_amort.set_xlabel("Batch Size (log₂ scale)")
+        if col == 0:
+            ax_batch.set_ylabel("Batch Latency (ms)")
+            ax_amort.set_ylabel("Amortized Latency (ms / image)")
+        ax_batch.legend(loc="upper left", fontsize=8.3)
+        ax_amort.legend(loc="upper right", fontsize=8.3)
+
+    fig.suptitle(
+        "Batch Latency vs. Amortized Per-Image Cost (Error Bars: Bootstrap 95% CI)",
+        fontsize=12.2,
+        fontweight="bold",
+        y=1.01,
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig2_latency_vs_batch_size")
+
+
+def plot_memory_vs_batch_size(exp_a: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 3: Peak GPU (or Process RSS) Memory vs Batch Size."""
+    records = exp_a.get("records", [])
+    ok = [r for r in records if r.get("status") == "ok"]
+    oom = [r for r in records if r.get("status") == "oom"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    is_cuda = any("cuda" in str(d) for d in df["device"])
+    models = list(dict.fromkeys(df["model"].tolist()))
+    fig, axes = plt.subplots(1, len(models), figsize=(5.3 * len(models), 4.3), squeeze=False)
+
+    for col, (ax, model) in enumerate(zip(axes[0], models, strict=True)):
+        sub_m = df[df["model"] == model]
+        precisions = list(dict.fromkeys(sub_m["precision"].tolist()))
+        for idx, prec in enumerate(precisions):
+            sub = sub_m[sub_m["precision"] == prec].sort_values("batch_size")
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+            ax.plot(
+                sub["batch_size"],
+                sub["peak_memory_mb"],
+                label=_lbl(PRECISION_LABELS, prec),
+                color=color,
+                marker=marker,
+            )
+
+        m_oom = [r for r in oom if r["model"] == model]
+        if m_oom:
+            oom_bs = sorted({r["batch_size"] for r in m_oom})
+            ax.axvline(
+                min(oom_bs),
+                color="#B91C1C",
+                linestyle="--",
+                linewidth=1.5,
+                label=f"OOM onset (B={min(oom_bs)})",
+            )
+
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(sorted(sub_m["batch_size"].unique()))
+        ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Batch Size (log₂ scale)")
+        if col == 0:
+            ax.set_ylabel("Peak Allocated GPU Memory (MiB)" if is_cuda else "Peak Process RSS (MiB)")
+        ax.set_title(f"{_lbl(MODEL_LABELS, model)}")
+        ax.legend(loc="upper left", fontsize=8.4)
+
+    fig.suptitle("Peak Memory Footprint vs. Batch Size", fontsize=12, fontweight="bold", y=1.02)
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig3_memory_vs_batch_size")
+
+
+def plot_precision_vs_agreement(exp_b: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 4: Precision vs Top-1 Flip Rate (1 - Agreement) and Mean Logit MAE."""
+    ok = [r for r in exp_b.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    rows = []
+    for r in ok:
+        if r["precision"] == "fp32":
+            continue
+        rel = r["reliability"]
+        rows.append(
+            {
+                "model": r["model"],
+                "precision": r["precision"],
+                "flip_rate_pct": rel["top1_flip_rate"] * 100.0,
+                "flip_ci_low_pct": rel["top1_flip_rate_ci95_low"] * 100.0,
+                "flip_ci_high_pct": rel["top1_flip_rate_ci95_high"] * 100.0,
+                "logit_mae": rel["logit_mae"],
+                "kl_div": rel["kl_divergence_mean"],
+            }
+        )
+    if not rows:
+        return []
+    df = pd.DataFrame(rows)
+    models = list(dict.fromkeys(df["model"].tolist()))
+    precs = list(dict.fromkeys(df["precision"].tolist()))
+
+    fig, (ax_flip, ax_err) = plt.subplots(1, 2, figsize=(12.6, 4.7))
+    x = np.arange(len(precs))
+    width = 0.74 / max(1, len(models))
+    ymax_flip = max(float(df["flip_ci_high_pct"].max()) * 1.25, 0.5)
+
+    for m_idx, model in enumerate(models):
+        sub = df[df["model"] == model].set_index("precision")
+        vals_flip = np.array(
+            [sub.loc[p, "flip_rate_pct"] if p in sub.index else np.nan for p in precs], dtype=float
+        )
+        err_l = np.array(
+            [
+                max(0.0, sub.loc[p, "flip_rate_pct"] - sub.loc[p, "flip_ci_low_pct"])
+                if p in sub.index
+                else 0.0
+                for p in precs
+            ],
+            dtype=float,
+        )
+        err_h = np.array(
+            [
+                max(0.0, sub.loc[p, "flip_ci_high_pct"] - sub.loc[p, "flip_rate_pct"])
+                if p in sub.index
+                else 0.0
+                for p in precs
+            ],
+            dtype=float,
+        )
+        vals_mae = [sub.loc[p, "logit_mae"] if p in sub.index else np.nan for p in precs]
+        offset = (m_idx - (len(models) - 1) / 2) * width
+        color = SERIES_COLORS[m_idx % len(SERIES_COLORS)]
+
+        bars1 = ax_flip.bar(
+            x + offset,
+            vals_flip,
+            yerr=[err_l, err_h],
+            capsize=2.5,
+            width=width * 0.88,
+            label=_lbl(MODEL_LABELS, model),
+            color=color,
+            edgecolor="#1F2937",
+            linewidth=0.6,
+            error_kw={"elinewidth": 1.0, "ecolor": "#374151"},
+        )
+        for bar, val, eh in zip(bars1, vals_flip, err_h, strict=True):
+            if np.isfinite(val) and val >= 0.05:
+                ax_flip.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    val + eh + ymax_flip * 0.02,
+                    f"{val:.2f}%",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.3,
+                )
+
+        ax_err.bar(
+            x + offset,
+            vals_mae,
+            width=width * 0.88,
+            label=_lbl(MODEL_LABELS, model),
+            color=color,
+            edgecolor="#1F2937",
+            linewidth=0.6,
+        )
+
+    tick_labels = [_lbl(PRECISION_LABELS, p) for p in precs]
+    ax_flip.set_xticks(x)
+    ax_flip.set_xticklabels(tick_labels, rotation=18, ha="right")
+    ax_flip.set_ylim(0, ymax_flip)
+    ax_flip.set_ylabel("Top-1 Flip Rate vs. Strict FP32 (%)")
+    ax_flip.set_title("Top-1 Flip Rate (Agreement = 100% − Flip Rate; Wilson 95% CI)")
+    ax_flip.legend(loc="upper left")
+
+    ax_err.set_xticks(x)
+    ax_err.set_xticklabels(tick_labels, rotation=18, ha="right")
+    ax_err.set_ylim(bottom=0)
+    ax_err.set_ylabel("Mean Absolute Logit Error (MAE)")
+    ax_err.set_title("Mean Absolute Logit Deviation vs. Strict FP32")
+    ax_err.legend(loc="upper left")
+
+    n_samples = ok[0].get("num_samples", "?")
+    ds_name = ok[0].get("dataset", "dataset")
+    fig.suptitle(
+        f"Numerical Precision vs. Prediction Reliability ({ds_name}, n={n_samples} paired samples)",
+        fontsize=12.0,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig4_precision_vs_agreement")
+
+
+def plot_backend_speedup(exp_d: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 5: Backend Speedup vs PyTorch Eager across precisions and batch sizes."""
+    ok = [r for r in exp_d.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    precs = list(dict.fromkeys(df["precision"].tolist()))
+    multi_precs = [p for p in precs if df[df["precision"] == p]["backend"].nunique() >= 2]
+    if not multi_precs:
+        multi_precs = precs[:1]
+
+    models = list(dict.fromkeys(df["model"].tolist()))
+    all_backends = list(dict.fromkeys(df["backend"].tolist()))
+    fig, axes = plt.subplots(
+        len(multi_precs),
+        len(models),
+        figsize=(5.3 * len(models), 4.0 * len(multi_precs) + 0.5),
+        squeeze=False,
+    )
+
+    legend_handles = None
+    legend_labels = None
+
+    for row_idx, prec in enumerate(multi_precs):
+        sub_p = df[df["precision"] == prec]
+        batch_sizes = sorted(sub_p["batch_size"].unique())
+
+        for col_idx, model in enumerate(models):
+            ax = axes[row_idx, col_idx]
+            sub_m = sub_p[sub_p["model"] == model]
+            x = np.arange(len(batch_sizes))
+            width = 0.72 / max(1, len(all_backends))
+
+            ymax = 1.35
+            for b_idx, b_name in enumerate(all_backends):
+                sub_b = sub_m[sub_m["backend"] == b_name].set_index("batch_size")
+                vals = [
+                    sub_b.loc[bs, "speedup_vs_eager"] if bs in sub_b.index else np.nan
+                    for bs in batch_sizes
+                ]
+                finite_vals = [v for v in vals if np.isfinite(v)]
+                if finite_vals:
+                    ymax = max(ymax, max(finite_vals) * 1.24)
+                offset = (b_idx - (len(all_backends) - 1) / 2) * width
+                bars = ax.bar(
+                    x + offset,
+                    [v if np.isfinite(v) else 0.0 for v in vals],
+                    width=width * 0.90,
+                    label=_lbl(BACKEND_LABELS, b_name),
+                    color=SERIES_COLORS[b_idx % len(SERIES_COLORS)],
+                    edgecolor="#1F2937",
+                    linewidth=0.6,
+                )
+                for bar, v in zip(bars, vals, strict=True):
+                    if np.isfinite(v):
+                        ax.text(
+                            bar.get_x() + bar.get_width() / 2,
+                            v + ymax * 0.025,
+                            f"{v:.2f}×",
+                            ha="center",
+                            va="bottom",
+                            fontsize=8.0,
+                        )
+                    else:
+                        ax.text(
+                            bar.get_x() + bar.get_width() / 2,
+                            ymax * 0.03,
+                            "N/A",
+                            ha="center",
+                            va="bottom",
+                            fontsize=7.2,
+                            color="#6B7280",
+                            style="italic",
+                        )
+
+            if legend_handles is None:
+                legend_handles, legend_labels = ax.get_legend_handles_labels()
+
+            ax.axhline(1.0, color="#6B7280", linestyle="--", linewidth=1.0)
+            ax.set_xticks(x)
+            ax.set_xticklabels([f"B={bs}" for bs in batch_sizes])
+            ax.set_ylim(0, ymax)
+            if col_idx == 0:
+                ax.set_ylabel("Speedup vs. PyTorch Eager (×)")
+            ax.set_title(f"{_lbl(MODEL_LABELS, model)} · {_lbl(PRECISION_LABELS, prec)}")
+
+    if legend_handles and legend_labels:
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.965),
+            ncol=len(all_backends),
+            frameon=True,
+        )
+    fig.suptitle(
+        "Inference Backend Speedup Comparison (Steady-State Throughput; N/A = Unsupported Op)",
+        fontsize=12.2,
+        fontweight="bold",
+        y=1.01,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.92))
+    return save_figure(fig, out_dir / "fig5_backend_speedup")
+
+
+def plot_region_batching(exp_c: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 6: Region-Level Batching Throughput & Preprocess/Forward Breakdown."""
+    ok = [r for r in exp_c.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    models = list(dict.fromkeys(df["model"].tolist()))
+
+    fig, axes = plt.subplots(1, len(models), figsize=(6.0 * len(models), 4.5), squeeze=False)
+    for ax, model in zip(axes[0], models, strict=True):
+        sub_m = df[df["model"] == model]
+        strategies = list(dict.fromkeys(sub_m["strategy"].tolist()))
+        for idx, strat in enumerate(strategies):
+            sub = sub_m[sub_m["strategy"] == strat].sort_values("regions_per_image")
+            x = sub["regions_per_image"].to_numpy()
+            y = sub["regions_per_sec_mean"].to_numpy()
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+
+            if sub["regions_per_sec_ci95_low"].notna().all():
+                yerr_l = np.maximum(0.0, y - sub["regions_per_sec_ci95_low"].to_numpy())
+                yerr_h = np.maximum(0.0, sub["regions_per_sec_ci95_high"].to_numpy() - y)
+                ax.errorbar(
+                    x,
+                    y,
+                    yerr=[yerr_l, yerr_h],
+                    label=_lbl(STRATEGY_LABELS, strat),
+                    color=color,
+                    marker=marker,
+                )
+            else:
+                ax.plot(x, y, label=_lbl(STRATEGY_LABELS, strat), color=color, marker=marker)
+
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(sorted(sub_m["regions_per_image"].unique()))
+        ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Regions per Image (log₂ scale)")
+        ax.set_ylabel("End-to-End Throughput (regions / sec)")
+        ax.set_title(f"{_lbl(MODEL_LABELS, model)} ({sub_m['num_images'].iloc[0]} images)")
+        ax.legend(loc="best")
+
+    fig.suptitle("Region-Level Batched Inference Throughput Across Strategies", fontsize=12, fontweight="bold", y=1.02)
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig6_region_batching")
+
+
+def plot_flip_rate_vs_margin(exp_b: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 7: Prediction Flip Rate vs FP32 Top-1/Top-2 Confidence Margin."""
+    ok = [
+        r
+        for r in exp_b.get("records", [])
+        if r.get("status") == "ok" and r.get("precision") != "fp32"
+    ]
+    if not ok:
+        return []
+
+    apply_publication_style()
+    models = list(dict.fromkeys(r["model"] for r in ok))
+    fig, axes = plt.subplots(1, len(models), figsize=(5.8 * len(models), 4.9), squeeze=False)
+    legend_handles = None
+    legend_labels = None
+
+    for col_idx, (ax, model) in enumerate(zip(axes[0], models, strict=True)):
+        m_recs = [r for r in ok if r["model"] == model]
+        bin_labels = [b["bin_label"] for b in m_recs[0]["reliability"]["confidence_bins"]]
+        bin_counts = [b["count"] for b in m_recs[0]["reliability"]["confidence_bins"]]
+        x = np.arange(len(bin_labels))
+
+        for idx, rec in enumerate(m_recs):
+            bins = rec["reliability"]["confidence_bins"]
+            rates = np.array([b["flip_rate"] * 100.0 for b in bins], dtype=np.float64)
+            ci_l = np.array([b["flip_rate_ci95_low"] * 100.0 for b in bins], dtype=np.float64)
+            ci_h = np.array([b["flip_rate_ci95_high"] * 100.0 for b in bins], dtype=np.float64)
+            valid = np.array([b["count"] > 0 for b in bins], dtype=bool)
+            if not np.any(valid):
+                continue
+
+            jitter = (idx - (len(m_recs) - 1) / 2.0) * 0.09
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+            ax.errorbar(
+                x[valid] + jitter,
+                rates[valid],
+                yerr=[
+                    np.maximum(0.0, rates[valid] - ci_l[valid]),
+                    np.maximum(0.0, ci_h[valid] - rates[valid]),
+                ],
+                label=_lbl(PRECISION_LABELS, rec["precision"]),
+                color=color,
+                marker=marker,
+                linewidth=1.8,
+            )
+
+        if legend_handles is None:
+            legend_handles, legend_labels = ax.get_legend_handles_labels()
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(
+            [f"{lbl}\n(n={cnt})" for lbl, cnt in zip(bin_labels, bin_counts, strict=True)],
+            fontsize=8.2,
+        )
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("FP32 Confidence Margin (P_top1 − P_top2)")
+        if col_idx == 0:
+            ax.set_ylabel("Top-1 Prediction Flip Rate (%)")
+        ax.set_title(f"{_lbl(MODEL_LABELS, model)}")
+
+    if legend_handles and legend_labels:
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.945),
+            ncol=len(legend_labels),
+            frameon=True,
+        )
+    fig.suptitle(
+        "Prediction Flip Rate vs. FP32 Confidence Margin (Error Bars: Wilson 95% CI)",
+        fontsize=12.2,
+        fontweight="bold",
+        y=1.01,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.88))
+    return save_figure(fig, out_dir / "fig7_flip_rate_vs_margin")
+
+
+def plot_pareto_frontier(exp_a: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 8: Throughput–Latency Pareto Frontier across batch sizes and precisions."""
+    ok = [r for r in exp_a.get("records", []) if r.get("status") == "ok"]
+    if len(ok) < 2:
+        return []
+
+    apply_publication_style()
+    df = pd.DataFrame(ok)
+    models = list(dict.fromkeys(df["model"].tolist()))
+
+    fig, axes = plt.subplots(1, len(models), figsize=(5.8 * len(models), 4.6), squeeze=False)
+    for col_idx, (ax, model) in enumerate(zip(axes[0], models, strict=True)):
+        sub_m = df[df["model"] == model].reset_index(drop=True)
+        precisions = list(dict.fromkeys(sub_m["precision"].tolist()))
+
+        lats = sub_m["latency_ms_mean"].to_numpy(dtype=np.float64)
+        tps = sub_m["throughput_mean_ips"].to_numpy(dtype=np.float64)
+        p_idx = _compute_pareto_indices(lats, tps)
+        pareto_set = set(p_idx)
+
+        for idx, prec in enumerate(precisions):
+            sub = sub_m[sub_m["precision"] == prec].sort_values("batch_size")
+            color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+            marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+            ax.scatter(
+                sub["latency_ms_mean"],
+                sub["throughput_mean_ips"],
+                label=_lbl(PRECISION_LABELS, prec),
+                color=color,
+                marker=marker,
+                s=52,
+                alpha=0.88,
+                zorder=3,
+            )
+
+        ax.plot(
+            lats[p_idx],
+            tps[p_idx],
+            color="#111827",
+            linestyle="--",
+            linewidth=1.6,
+            label="Pareto Frontier",
+            zorder=4,
+        )
+
+        # Annotate Pareto-optimal operating points cleanly without overlapping collisions
+        for i in p_idx:
+            bs = int(sub_m.loc[i, "batch_size"])
+            if bs in {1, 4, 8, 16, 32, 64, 128}:
+                ax.annotate(
+                    f"B={bs}",
+                    (lats[i], tps[i]),
+                    textcoords="offset points",
+                    xytext=(6, 4),
+                    fontsize=7.8,
+                    color="#111827",
+                    fontweight="bold",
+                )
+
+        # Also annotate largest FP32 dominated point to show latency/throughput trade-off clearly
+        fp32_max = sub_m[sub_m["precision"] == "fp32"].sort_values("batch_size").tail(1)
+        if not fp32_max.empty and int(fp32_max.index[0]) not in pareto_set:
+            row = fp32_max.iloc[0]
+            ax.annotate(
+                f"FP32 B={int(row['batch_size'])}",
+                (row["latency_ms_mean"], row["throughput_mean_ips"]),
+                textcoords="offset points",
+                xytext=(-44, 7),
+                fontsize=7.6,
+                color=SERIES_COLORS[0],
+            )
+
+        ax.set_xlim(left=0)
+        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Mean Batch Latency (ms)  ← Lower is Better")
+        if col_idx == 0:
+            ax.set_ylabel("Throughput (images / sec)  ↑ Higher is Better")
+        ax.set_title(f"{_lbl(MODEL_LABELS, model)}")
+        ax.legend(loc="lower right", fontsize=8.4)
+
+    fig.suptitle("Throughput–Latency Pareto Frontier", fontsize=12, fontweight="bold", y=1.02)
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig8_pareto_frontier")
+
+
+def plot_profiling_ab(exp_e: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 9: Profiling Bottleneck Breakdown & Optimization A/B Comparison."""
+    ab = exp_e.get("ab_comparison", [])
+    if len(ab) < 2:
+        return []
+
+    apply_publication_style()
+    labels = [
+        v["variant"]
+        .replace("baseline_pil_cpu", "Baseline\n(PIL CPU + NCHW)")
+        .replace("opt_tensor_preprocess_channels_last", "Opt 2\n(GPU Crop + NHWC)")
+        .replace("opt_tensor_preprocess", "Opt 1\n(GPU Crop + Pinned)")
+        for v in ab
+    ]
+    pre_ms = np.array([v["preprocess_ms_mean"] for v in ab], dtype=np.float64)
+    inf_ms = np.array([v["inference_ms_mean"] for v in ab], dtype=np.float64)
+    other_ms = np.maximum(0.0, np.array([v["total_ms_mean"] for v in ab]) - pre_ms - inf_ms)
+    totals = np.array([v["total_ms_mean"] for v in ab], dtype=np.float64)
+    speedups = [v["speedup_vs_baseline"] for v in ab]
+
+    fig, ax = plt.subplots(figsize=(7.4, 4.4))
+    x = np.arange(len(ab))
+    w = 0.52
+
+    ax.bar(x, pre_ms, width=w, label="Preprocess & H2D Transfer", color=PALETTE["orange"], edgecolor="#1F2937", linewidth=0.6)
+    ax.bar(x, inf_ms, width=w, bottom=pre_ms, label="Model Forward Pass", color=PALETTE["blue"], edgecolor="#1F2937", linewidth=0.6)
+    if np.any(other_ms > 0.05):
+        ax.bar(x, other_ms, width=w, bottom=pre_ms + inf_ms, label="Host Orchestration / Sort", color=PALETTE["gray"], edgecolor="#1F2937", linewidth=0.6)
+
+    for i, (tot, sp) in enumerate(zip(totals, speedups, strict=True)):
+        tag = f"{tot:.1f} ms\n({sp:.2f}×)" if i > 0 else f"{tot:.1f} ms\n(1.00×)"
+        ax.text(i, tot + max(totals) * 0.02, tag, ha="center", va="bottom", fontsize=9.0, fontweight="bold")
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_ylim(0, max(totals) * 1.22)
+    ax.set_ylabel("End-to-End Latency (ms)")
+    wk = exp_e.get("workload", {})
+    ax.set_title(
+        f"Profiling-Driven Optimization: {_lbl(MODEL_LABELS, exp_e.get('model', ''))} "
+        f"({wk.get('total_regions', '?')} regions, {exp_e.get('precision', '')})"
+    )
+    ax.legend(loc="upper right")
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig9_profiling_ab")
+
+
+def _write_markdown_report(
+    input_dir: Path,
+    figures: list[Path],
+    env: dict[str, Any] | None,
+    exp_a: dict[str, Any] | None,
+    exp_b: dict[str, Any] | None,
+    exp_c: dict[str, Any] | None,
+    exp_d: dict[str, Any] | None,
+    exp_e: dict[str, Any] | None,
+) -> Path:
+    """Generate a traceable Markdown summary report from raw JSON results."""
+    lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
+
+    if env:
+        lines.extend(
+            [
+                "## Hardware & Software Environment",
+                "",
+                f"- **OS**: {env.get('os_platform')}",
+                f"- **CPU**: {env.get('cpu_model')} ({env.get('cpu_physical_cores')} physical / {env.get('cpu_logical_cores')} logical cores)",
+                f"- **Python / PyTorch / torchvision**: {env.get('python_version')} / {env.get('pytorch_version')} / {env.get('torchvision_version')}",
+                f"- **CUDA Available**: {env.get('cuda_available')} (CUDA {env.get('cuda_runtime_version')}, Driver {env.get('nvidia_driver_version')})",
+            ]
+        )
+        for gpu in env.get("gpus", []):
+            lines.append(
+                f"- **GPU[{gpu['index']}]**: {gpu['name']} ({gpu['total_memory_mb']:.0f} MiB, SM {gpu['compute_capability']}, BF16={gpu['bf16_supported']})"
+            )
+        lines.append(f"- **ONNX Runtime**: {env.get('onnxruntime_version')} (Providers: {env.get('onnxruntime_providers')})")
+        lines.append(f"- **TensorRT**: {env.get('tensorrt_version') or 'Not installed'}")
+        lines.append("")
+
+    if exp_a:
+        lines.extend(["## Experiment A — Batch Size Scaling", ""])
+        lines.append("| Model | Precision | Batch | Mean Latency (ms) | P95 (ms) | Amortized (ms/img) | Throughput (img/s) | Speedup vs B=1 | Peak Mem (MiB) | Status |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        for r in exp_a.get("records", []):
+            if r.get("status") != "ok":
+                lines.append(
+                    f"| {r['model']} | {r['precision']} | {r['batch_size']} | — | — | — | — | — | — | {r['status']} |"
+                )
+                continue
+            sp = f"{r['speedup_vs_b1']:.2f}×" if r.get("speedup_vs_b1") else "—"
+            lines.append(
+                f"| {r['model']} | {r['precision']} | {r['batch_size']} | "
+                f"{r['latency_ms_mean']:.2f} ± {r['latency_ms_std']:.2f} | "
+                f"{r['latency_iter_p95_ms']:.2f} | {r['amortized_ms_per_image']:.2f} | "
+                f"{r['throughput_mean_ips']:.1f} | {sp} | {r['peak_memory_mb']:.1f} | ok |"
+            )
+        lines.append("")
+
+    if exp_b:
+        lines.extend(["## Experiment B — Precision vs. Reliability", ""])
+        lines.append("| Model | Precision | TF32 | Top-1 Acc (%) | Top-5 Acc (%) | Top-1 Agreement (%) | Flips | Logit MAE | Max Abs Err | Cosine Sim | KL Div |")
+        lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in exp_b.get("records", []):
+            if r.get("status") != "ok":
+                lines.append(f"| {r['model']} | {r['precision']} | — | — | — | — | — | — | — | — | {r['status']} |")
+                continue
+            rel = r["reliability"]
+            t1 = f"{rel['cand_top1_accuracy'] * 100:.2f}" if rel["cand_top1_accuracy"] is not None else "N/A (syn)"
+            t5 = f"{rel['cand_top5_accuracy'] * 100:.2f}" if rel["cand_top5_accuracy"] is not None else "N/A (syn)"
+            lines.append(
+                f"| {r['model']} | {r['precision']} | {r['tf32_enabled']} | {t1} | {t5} | "
+                f"{rel['top1_agreement'] * 100:.2f} | {rel['top1_flip_count']}/{rel['num_samples']} | "
+                f"{rel['logit_mae']:.5f} | {rel['logit_max_abs_error']:.4f} | "
+                f"{rel['cosine_similarity_mean']:.6f} | {rel['kl_divergence_mean']:.6f} |"
+            )
+        lines.append("")
+
+    if exp_c:
+        lines.extend(["## Experiment C — Region-Level Batched Inference", ""])
+        lines.append("| Model | Regions/Img | Strategy | Batches | Total (ms) | Preproc (ms) | Forward (ms) | Regions/s | Speedup | Peak Mem (MiB) | Missing | Order Exact | Top-1 Agree |")
+        lines.append("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|")
+        for r in exp_c.get("records", []):
+            p = r["parity"]
+            lines.append(
+                f"| {r['model']} | {r['regions_per_image']} | {r['strategy']} | {r['num_batches_executed']} | "
+                f"{r['total_ms_mean']:.2f} | {r['preprocess_ms_mean']:.2f} | {r['inference_ms_mean']:.2f} | "
+                f"{r['regions_per_sec_mean']:.1f} | {r['speedup_vs_sequential']:.2f}× | {r['peak_memory_mb']:.1f} | "
+                f"{p['missing_predictions']} | {p['ordering_exact']} | {p['top1_agreement'] * 100:.2f}% |"
+            )
+        lines.append("")
+
+    if exp_d:
+        lines.extend(["## Experiment D — Backend Comparison", ""])
+        lines.append("| Model | Precision | Backend | Batch | Export/Compile (ms) | Cold Start (ms) | Steady Lat (ms) | Throughput (img/s) | Speedup | Logit MAE | Status |")
+        lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        for r in exp_d.get("records", []):
+            if r.get("status") != "ok":
+                lines.append(
+                    f"| {r['model']} | {r['precision']} | {r['backend']} | {r['batch_size']} | — | — | — | — | — | — | {r.get('reason', r['status'])} |"
+                )
+                continue
+            sp = f"{r['speedup_vs_eager']:.2f}×" if r.get("speedup_vs_eager") else "—"
+            nd = r["numerical_deviation"]
+            lines.append(
+                f"| {r['model']} | {r['precision']} | {r['backend']} | {r['batch_size']} | "
+                f"{r['export_or_compile_ms']:.1f} | {r['cold_start_ms']:.2f} | {r['steady_latency_ms_mean']:.2f} | "
+                f"{r['throughput_mean_ips']:.1f} | {sp} | {nd['logit_mae']:.5f} | ok |"
+            )
+        lines.append("")
+
+    if exp_e:
+        lines.extend(["## Experiment E — Performance Profiling & Optimization", ""])
+        lines.append(exp_e.get("bottleneck_diagnosis", ""))
+        lines.append("")
+        lines.append("| Variant | Total (ms) | Preprocess (ms) | Forward (ms) | Regions/s | Speedup | Peak Mem (MiB) | Top-1 Agree vs Baseline |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for v in exp_e.get("ab_comparison", []):
+            p = v["numerical_parity_vs_baseline"]
+            lines.append(
+                f"| {v['variant']} | {v['total_ms_mean']:.2f} ± {v['total_ms_std']:.2f} | "
+                f"{v['preprocess_ms_mean']:.2f} | {v['inference_ms_mean']:.2f} | "
+                f"{v['regions_per_sec_mean']:.1f} | {v['speedup_vs_baseline']:.2f}× | "
+                f"{v['peak_memory_mb']:.1f} | {p['top1_agreement'] * 100:.2f}% |"
+            )
+        lines.append("")
+
+    if figures:
+        lines.extend(["## Generated Figures", ""])
+        for fig_p in sorted(p for p in figures if p.suffix == ".png"):
+            lines.append(f"- `{fig_p.name}` (vector sibling: `{fig_p.with_suffix('.svg').name}`)")
+        lines.append("")
+
+    report_path = input_dir / "report.md"
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+    return report_path
+
+
+def generate_all_reports_and_figures(
+    input_dir: str | Path,
+    figures_dir: str | Path | None = None,
+) -> tuple[Path, list[Path]]:
+    """Read raw experiment JSONs from input_dir and generate figures + Markdown report."""
+    in_path = Path(input_dir)
+    if not in_path.exists():
+        raise FileNotFoundError(f"Results directory not found: {in_path}")
+
+    # Support pointing at either a run dir (results/full_gpu) or top-level results/
+    def _find_file(fname: str) -> Path | None:
+        direct = in_path / fname
+        if direct.exists():
+            return direct
+        matches = sorted(in_path.rglob(fname), key=lambda p: p.stat().st_mtime, reverse=True)
+        return matches[0] if matches else None
+
+    env = _load_json_if_exists(p) if (p := _find_file("environment.json")) else None
+    exp_a = _load_json_if_exists(p) if (p := _find_file("exp_a_batch_scaling.json")) else None
+    exp_b = _load_json_if_exists(p) if (p := _find_file("exp_b_precision_reliability.json")) else None
+    exp_c = _load_json_if_exists(p) if (p := _find_file("exp_c_region_batching.json")) else None
+    exp_d = _load_json_if_exists(p) if (p := _find_file("exp_d_backend_comparison.json")) else None
+    exp_e = _load_json_if_exists(p) if (p := _find_file("exp_e_profiling.json")) else None
+
+    out_figs = Path(figures_dir) if figures_dir is not None else (in_path / "figures")
+    out_figs.mkdir(parents=True, exist_ok=True)
+
+    generated: list[Path] = []
+    generated.extend(generate_architecture_diagram(out_figs / "system_architecture"))
+
+    if exp_a:
+        generated.extend(plot_throughput_vs_batch_size(exp_a, out_figs))
+        generated.extend(plot_latency_vs_batch_size(exp_a, out_figs))
+        generated.extend(plot_memory_vs_batch_size(exp_a, out_figs))
+        generated.extend(plot_pareto_frontier(exp_a, out_figs))
+    if exp_b:
+        generated.extend(plot_precision_vs_agreement(exp_b, out_figs))
+        generated.extend(plot_flip_rate_vs_margin(exp_b, out_figs))
+    if exp_c:
+        generated.extend(plot_region_batching(exp_c, out_figs))
+    if exp_d:
+        generated.extend(plot_backend_speedup(exp_d, out_figs))
+    if exp_e:
+        generated.extend(plot_profiling_ab(exp_e, out_figs))
+
+    report_path = _write_markdown_report(
+        input_dir=in_path,
+        figures=generated,
+        env=env,
+        exp_a=exp_a,
+        exp_b=exp_b,
+        exp_c=exp_c,
+        exp_d=exp_d,
+        exp_e=exp_e,
+    )
+    logger.info("Generated %d figure files and report at %s", len(generated), report_path)
+    return report_path, generated
