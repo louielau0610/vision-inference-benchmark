@@ -13,6 +13,7 @@ from vision_bench.datasets.imagenette import ensure_imagenette
 from vision_bench.datasets.regions import ensure_coco_val_subset
 from vision_bench.env_info import collect_environment_info, format_doctor_report
 from vision_bench.logging_utils import setup_logging
+from vision_bench.provenance import migrate_legacy_results, validate_suite_manifest
 from vision_bench.visualization.plots import generate_all_reports_and_figures
 
 
@@ -41,7 +42,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--only",
         default=None,
-        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e"],
+        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2"],
         help="Run only a single experiment section from the config.",
     )
     p_run.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
@@ -52,9 +53,28 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
 
     # profile
-    p_prof = sub.add_parser("profile", help="Run Experiment E: Profiling and A/B optimization.")
+    p_prof = sub.add_parser("profile", help="Run Experiment E: Profiling and 2x2 ablation.")
     p_prof.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
     p_prof.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
+
+    # adaptive
+    p_adapt = sub.add_parser("adaptive", help="Run Experiment F: Adaptive precision inference.")
+    p_adapt.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
+    p_adapt.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
+
+    # workload
+    p_wl = sub.add_parser("workload", help="Run Experiment F2: Shared-image region vision workload.")
+    p_wl.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
+    p_wl.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
+
+    # provenance audit / migrate
+    p_prov = sub.add_parser("provenance", help="Audit or migrate suite provenance manifests.")
+    p_prov.add_argument("--input", required=True, type=str, help="Results directory to inspect.")
+    p_prov.add_argument(
+        "--migrate-legacy",
+        action="store_true",
+        help="Migrate pre-v2 results into suite_manifest.json with honest legacy_unknown labels.",
+    )
 
     # report
     p_rep = sub.add_parser("report", help="Generate Markdown report and SVG/PNG figures from raw results.")
@@ -118,6 +138,36 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = run_benchmark_suite(cfg, only_experiment="exp_e")
         print(f"Profiling benchmark completed. Results saved in: {out_dir}")
         return 0
+
+    if args.command == "adaptive":
+        cfg = load_config(args.config)
+        if args.device:
+            cfg.device = args.device
+        out_dir = run_benchmark_suite(cfg, only_experiment="exp_f")
+        print(f"Adaptive precision benchmark completed. Results saved in: {out_dir}")
+        return 0
+
+    if args.command == "workload":
+        cfg = load_config(args.config)
+        if args.device:
+            cfg.device = args.device
+        out_dir = run_benchmark_suite(cfg, only_experiment="exp_f2")
+        print(f"Region workload benchmark completed. Results saved in: {out_dir}")
+        return 0
+
+    if args.command == "provenance":
+        in_dir = Path(args.input)
+        if args.migrate_legacy:
+            migrate_legacy_results(in_dir)
+            print(f"Migrated legacy artifacts into {in_dir / 'suite_manifest.json'}")
+        audit = validate_suite_manifest(in_dir)
+        print(f"Provenance valid={audit.is_valid} manifest={audit.has_suite_manifest}")
+        print(f"Experiments audited ({len(audit.experiments_audited)}): {', '.join(audit.experiments_audited)}")
+        for w in audit.warnings:
+            print(f"  WARNING: {w}")
+        for e in audit.errors:
+            print(f"  ERROR: {e}")
+        return 0 if audit.is_valid else 2
 
     if args.command == "report":
         report_path, figs = generate_all_reports_and_figures(

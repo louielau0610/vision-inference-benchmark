@@ -30,7 +30,14 @@ def test_environment_report_and_serialization(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "cfg_name",
-    ["quickstart.yaml", "full_gpu.yaml", "regions.yaml", "profiling.yaml"],
+    [
+        "quickstart.yaml",
+        "full_gpu.yaml",
+        "regions.yaml",
+        "profiling.yaml",
+        "adaptive.yaml",
+        "region_workload.yaml",
+    ],
 )
 def test_bundled_configs_parse_cleanly(cfg_name: str) -> None:
     repo_root = Path(__file__).resolve().parents[1]

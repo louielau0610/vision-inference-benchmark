@@ -78,7 +78,7 @@ class BackendComparisonConfig:
 
 @dataclass
 class ProfilingConfig:
-    """Configuration for Experiment E: Performance Profiling and Optimization."""
+    """Configuration for Experiment E: Performance Profiling and 2x2 Ablation."""
 
     enabled: bool = True
     model: str = "resnet50"
@@ -89,6 +89,51 @@ class ProfilingConfig:
     warmup_trials: int = 3
     num_trials: int = 10
     export_chrome_trace: bool = False
+
+
+@dataclass
+class AdaptivePrecisionConfig:
+    """Configuration for Experiment F: Confidence-Aware Adaptive Precision Inference."""
+
+    enabled: bool = False
+    models: list[str] = field(default_factory=lambda: ["resnet50", "mobilenet_v3_large", "vit_b_16"])
+    low_precisions: list[str] = field(
+        default_factory=lambda: ["fp16_amp", "bf16_amp", "fp16_cast", "bf16_cast"]
+    )
+    dataset: str = "imagenette"
+    max_samples: int = 3925
+    calibration_fraction: float = 0.30
+    eval_batch_size: int = 32
+    margin_thresholds: list[float] = field(
+        default_factory=lambda: [0.001, 0.005, 0.01, 0.02, 0.05, 0.10, 0.15, 0.20]
+    )
+    risk_epsilons: list[float] = field(
+        default_factory=lambda: [0.0001, 0.0005, 0.001, 0.0025, 0.005]
+    )
+    alternative_signals: list[str] = field(
+        default_factory=lambda: ["margin", "max_prob", "neg_entropy", "logit_gap"]
+    )
+    timing_batch_sizes: list[int] = field(default_factory=lambda: [1, 8, 16, 32, 64])
+    timing_warmup_trials: int = 2
+    timing_trials: int = 10
+    timing_max_samples: int = 512
+
+
+@dataclass
+class RegionWorkloadConfig:
+    """Configuration for Experiment F2: Shared-Image Multi-Region Vision Workload."""
+
+    enabled: bool = False
+    backbone: str = "vit_b_16"
+    dataset: str = "coco_regions"
+    num_images: int = 16
+    min_regions_per_image: int = 4
+    max_regions_per_image: int = 16
+    crop_batch_sizes: list[int] = field(default_factory=lambda: [1, 4, 8, 16])
+    precisions: list[str] = field(default_factory=lambda: ["fp32", "fp16_amp"])
+    warmup_trials: int = 2
+    num_trials: int = 5
+    adaptive_cosine_threshold: float = 0.70
 
 
 @dataclass
@@ -111,6 +156,8 @@ class SuiteConfig:
     region_batching: RegionBatchingConfig = field(default_factory=RegionBatchingConfig)
     backend_comparison: BackendComparisonConfig = field(default_factory=BackendComparisonConfig)
     profiling: ProfilingConfig = field(default_factory=ProfilingConfig)
+    adaptive_precision: AdaptivePrecisionConfig = field(default_factory=AdaptivePrecisionConfig)
+    region_workload: RegionWorkloadConfig = field(default_factory=RegionWorkloadConfig)
 
 
 def _merge_dataclass(cls: type[Any], data: dict[str, Any] | None) -> Any:
@@ -148,6 +195,8 @@ def load_config(path: str | Path) -> SuiteConfig:
         "region_batching",
         "backend_comparison",
         "profiling",
+        "adaptive_precision",
+        "region_workload",
     }
     unknown = set(raw.keys()) - top_keys
     if unknown:
@@ -170,4 +219,6 @@ def load_config(path: str | Path) -> SuiteConfig:
         region_batching=_merge_dataclass(RegionBatchingConfig, raw.get("region_batching")),
         backend_comparison=_merge_dataclass(BackendComparisonConfig, raw.get("backend_comparison")),
         profiling=_merge_dataclass(ProfilingConfig, raw.get("profiling")),
+        adaptive_precision=_merge_dataclass(AdaptivePrecisionConfig, raw.get("adaptive_precision")),
+        region_workload=_merge_dataclass(RegionWorkloadConfig, raw.get("region_workload")),
     )
