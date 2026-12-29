@@ -1,0 +1,213 @@
+{
+  "schema_version": "2.0",
+  "updated_utc": "2026-12-29T15:17:00.131354+00:00",
+  "experiments": {
+    "exp_a_batch_scaling": {
+      "run_id": "legacy_exp_a_batch_scaling",
+      "status": "completed",
+      "provenance_origin": "migrated_legacy",
+      "timestamp_utc": "legacy_unknown",
+      "completed_utc": "legacy_unknown",
+      "git_commit": "legacy_unknown",
+      "git_dirty": null,
+      "device": "cuda",
+      "seed": 42,
+      "models": [
+        "resnet50",
+        "vit_b_16",
+        "mobilenet_v3_large"
+      ],
+      "dataset": "synthetic_gaussian",
+      "provenance_path": "runs/legacy_exp_a_batch_scaling/provenance.json",
+      "primary_artifact": "exp_a_batch_scaling.json",
+      "artifacts": [
+        {
+          "role": "raw_json",
+          "relative_path": "exp_a_batch_scaling.json",
+          "run_relative_path": null,
+          "size_bytes": 134353,
+          "sha256": "db8440044d440bb005953dca0c6d22f6331f8eb02089c35e862bbf23fd0e3d86"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_a_batch_scaling.csv",
+          "run_relative_path": null,
+          "size_bytes": 27101,
+          "sha256": "7a9ad06323777c197565d1c650963a3de165f25dd3e05b6139f1b7e9120054d0"
+        }
+      ]
+    },
+    "exp_b_precision_reliability": {
+      "run_id": "legacy_exp_b_precision_reliability",
+      "status": "completed",
+      "provenance_origin": "migrated_legacy",
+      "timestamp_utc": "legacy_unknown",
+      "completed_utc": "legacy_unknown",
+      "git_commit": "legacy_unknown",
+      "git_dirty": null,
+      "device": "cuda",
+      "seed": null,
+      "models": [
+        "resnet50",
+        "vit_b_16",
+        "mobilenet_v3_large"
+      ],
+      "dataset": "imagenette",
+      "provenance_path": "runs/legacy_exp_b_precision_reliability/provenance.json",
+      "primary_artifact": "exp_b_precision_reliability.json",
+      "artifacts": [
+        {
+          "role": "raw_json",
+          "relative_path": "exp_b_precision_reliability.json",
+          "run_relative_path": null,
+          "size_bytes": 83123,
+          "sha256": "53291642abc51590979bedf10c567468afede028340e3767f2decbe7dd77fc71"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_b_precision_reliability.csv",
+          "run_relative_path": null,
+          "size_bytes": 9471,
+          "sha256": "f7f650c5950ff99ce6b32c98099ea62e5c5a9db76a622c2e6222016f0f914f82"
+        }
+      ]
+    },
+    "exp_c_region_batching": {
+      "run_id": "legacy_exp_c_region_batching",
+      "status": "completed",
+      "provenance_origin": "migrated_legacy",
+      "timestamp_utc": "legacy_unknown",
+      "completed_utc": "legacy_unknown",
+      "git_commit": "legacy_unknown",
+      "git_dirty": null,
+      "device": "cuda",
+      "seed": null,
+      "models": [
+        "resnet50",
+        "vit_b_16"
+      ],
+      "dataset": "coco_regions",
+      "provenance_path": "runs/legacy_exp_c_region_batching/provenance.json",
+      "primary_artifact": "exp_c_region_batching.json",
+      "artifacts": [
+        {
+          "role": "raw_json",
+          "relative_path": "exp_c_region_batching.json",
+          "run_relative_path": null,
+          "size_bytes": 106915,
+          "sha256": "44488fb52a80e0e148b0625864d8d621190cb3191c2d99613e19c114ece1b252"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_c_region_batching.csv",
+          "run_relative_path": null,
+          "size_bytes": 21230,
+          "sha256": "6df90350e6fe57724224a826508b86d1a2a5644137d7b5094be07eacb0f78268"
+        }
+      ]
+    },
+    "exp_d_backend_comparison": {
+      "run_id": "legacy_exp_d_backend_comparison",
+      "status": "completed",
+      "provenance_origin": "migrated_legacy",
+      "timestamp_utc": "2026-12-29T13:55:59.282501+00:00",
+      "completed_utc": "2026-12-29T13:55:59.282501+00:00",
+      "git_commit": "legacy_unknown",
+      "git_dirty": null,
+      "device": "cuda",
+      "seed": 42,
+      "models": [
+        "resnet50",
+        "vit_b_16",
+        "mobilenet_v3_large"
+      ],
+      "dataset": "synthetic_gaussian",
+      "provenance_path": "runs/legacy_exp_d_backend_comparison/provenance.json",
+      "primary_artifact": "exp_d_backend_comparison.json",
+      "artifacts": [
+        {
+          "role": "raw_json",
+          "relative_path": "exp_d_backend_comparison.json",
+          "run_relative_path": null,
+          "size_bytes": 113051,
+          "sha256": "82f16a4834ba89ec58ec1e7d5cf02198207b58636062bf3fb1b4acce2e7e7b7e"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_d_backend_comparison.csv",
+          "run_relative_path": null,
+          "size_bytes": 31538,
+          "sha256": "078b5a6e5e20a7655a833d23f0ce40ec428182774ecef906fdfdf87bb6073a29"
+        }
+      ]
+    },
+    "exp_e_profiling": {
+      "run_id": "legacy_exp_e_profiling",
+      "status": "completed",
+      "provenance_origin": "migrated_legacy",
+      "timestamp_utc": "legacy_unknown",
+      "completed_utc": "legacy_unknown",
+      "git_commit": "legacy_unknown",
+      "git_dirty": null,
+      "device": "cuda",
+      "seed": null,
+      "models": [
+        "resnet50"
+      ],
+      "dataset": "imagenette_regions",
+      "provenance_path": "runs/legacy_exp_e_profiling/provenance.json",
+      "primary_artifact": "exp_e_profiling.json",
+      "artifacts": [
+        {
+          "role": "raw_json",
+          "relative_path": "exp_e_profiling.json",
+          "run_relative_path": null,
+          "size_bytes": 18329,
+          "sha256": "7e6c705ad2e0b7eb53eb9818ab5c6636fddcf067b53affba799cc53780cc77d9"
+        }
+      ]
+    }
+  },
+  "run_history": [
+    {
+      "run_id": "legacy_exp_a_batch_scaling",
+      "experiment_name": "exp_a_batch_scaling",
+      "status": "completed",
+      "timestamp_utc": "legacy_unknown",
+      "provenance_path": "runs/legacy_exp_a_batch_scaling/provenance.json",
+      "provenance_origin": "migrated_legacy"
+    },
+    {
+      "run_id": "legacy_exp_b_precision_reliability",
+      "experiment_name": "exp_b_precision_reliability",
+      "status": "completed",
+      "timestamp_utc": "legacy_unknown",
+      "provenance_path": "runs/legacy_exp_b_precision_reliability/provenance.json",
+      "provenance_origin": "migrated_legacy"
+    },
+    {
+      "run_id": "legacy_exp_c_region_batching",
+      "experiment_name": "exp_c_region_batching",
+      "status": "completed",
+      "timestamp_utc": "legacy_unknown",
+      "provenance_path": "runs/legacy_exp_c_region_batching/provenance.json",
+      "provenance_origin": "migrated_legacy"
+    },
+    {
+      "run_id": "legacy_exp_d_backend_comparison",
+      "experiment_name": "exp_d_backend_comparison",
+      "status": "completed",
+      "timestamp_utc": "2026-12-29T13:55:59.282501+00:00",
+      "provenance_path": "runs/legacy_exp_d_backend_comparison/provenance.json",
+      "provenance_origin": "migrated_legacy"
+    },
+    {
+      "run_id": "legacy_exp_e_profiling",
+      "experiment_name": "exp_e_profiling",
+      "status": "completed",
+      "timestamp_utc": "legacy_unknown",
+      "provenance_path": "runs/legacy_exp_e_profiling/provenance.json",
+      "provenance_origin": "migrated_legacy"
+    }
+  ]
+}

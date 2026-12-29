@@ -1,8 +1,19 @@
 {
-  "suite_name": "full_gpu",
-  "device": "cuda",
-  "seed": 42,
+  "schema_version": "2.0",
+  "suite_manifest": "suite_manifest.json",
+  "updated_utc": "2026-12-29T15:17:00.131354+00:00",
   "experiments_run": [
-    "exp_d_backend_comparison"
-  ]
+    "exp_a_batch_scaling",
+    "exp_b_precision_reliability",
+    "exp_c_region_batching",
+    "exp_d_backend_comparison",
+    "exp_e_profiling"
+  ],
+  "active_run_ids": {
+    "exp_a_batch_scaling": "legacy_exp_a_batch_scaling",
+    "exp_b_precision_reliability": "legacy_exp_b_precision_reliability",
+    "exp_c_region_batching": "legacy_exp_c_region_batching",
+    "exp_d_backend_comparison": "legacy_exp_d_backend_comparison",
+    "exp_e_profiling": "legacy_exp_e_profiling"
+  }
 }

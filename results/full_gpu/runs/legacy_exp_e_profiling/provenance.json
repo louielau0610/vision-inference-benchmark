@@ -1,0 +1,71 @@
+{
+  "schema_version": "2.0",
+  "run_id": "legacy_exp_e_profiling",
+  "experiment_name": "exp_e_profiling",
+  "suite_name": "legacy_migration",
+  "status": "completed",
+  "provenance_origin": "migrated_legacy",
+  "timestamp_utc": "legacy_unknown",
+  "completed_utc": "legacy_unknown",
+  "git_commit": "legacy_unknown",
+  "git_dirty": null,
+  "git_status_note": "legacy_pre_provenance_run",
+  "seed": null,
+  "device": "cuda",
+  "models": [
+    "resnet50"
+  ],
+  "weights_versions": {
+    "resnet50": "ResNet50_Weights.IMAGENET1K_V2"
+  },
+  "dataset": "imagenette_regions",
+  "dataset_fingerprint": null,
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp16_amp"
+  ],
+  "measurement_protocol": {
+    "note": "Migrated from pre-v2 artifact; exact CLI flags not stored per-run."
+  },
+  "resolved_config": {},
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9",
+        "multi_processor_count": 24,
+        "bf16_supported": true
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "raw_json",
+      "relative_path": "exp_e_profiling.json",
+      "run_relative_path": null,
+      "size_bytes": 18329,
+      "sha256": "7e6c705ad2e0b7eb53eb9818ab5c6636fddcf067b53affba799cc53780cc77d9"
+    }
+  ],
+  "error_message": null,
+  "notes": "Migrated from pre-provenance v1 result artifact. Unverified metadata (git_commit, per-run timestamp when overwritten) is explicitly labeled 'legacy_unknown'."
+}

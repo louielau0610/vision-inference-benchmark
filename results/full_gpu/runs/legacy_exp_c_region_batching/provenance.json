@@ -1,0 +1,80 @@
+{
+  "schema_version": "2.0",
+  "run_id": "legacy_exp_c_region_batching",
+  "experiment_name": "exp_c_region_batching",
+  "suite_name": "legacy_migration",
+  "status": "completed",
+  "provenance_origin": "migrated_legacy",
+  "timestamp_utc": "legacy_unknown",
+  "completed_utc": "legacy_unknown",
+  "git_commit": "legacy_unknown",
+  "git_dirty": null,
+  "git_status_note": "legacy_pre_provenance_run",
+  "seed": null,
+  "device": "cuda",
+  "models": [
+    "resnet50",
+    "vit_b_16"
+  ],
+  "weights_versions": {
+    "resnet50": "ResNet50_Weights.IMAGENET1K_V2",
+    "vit_b_16": "ViT_B_16_Weights.IMAGENET1K_V1"
+  },
+  "dataset": "coco_regions",
+  "dataset_fingerprint": null,
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp32"
+  ],
+  "measurement_protocol": {
+    "note": "Migrated from pre-v2 artifact; exact CLI flags not stored per-run."
+  },
+  "resolved_config": {},
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9",
+        "multi_processor_count": 24,
+        "bf16_supported": true
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "raw_json",
+      "relative_path": "exp_c_region_batching.json",
+      "run_relative_path": null,
+      "size_bytes": 106915,
+      "sha256": "44488fb52a80e0e148b0625864d8d621190cb3191c2d99613e19c114ece1b252"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_c_region_batching.csv",
+      "run_relative_path": null,
+      "size_bytes": 21230,
+      "sha256": "6df90350e6fe57724224a826508b86d1a2a5644137d7b5094be07eacb0f78268"
+    }
+  ],
+  "error_message": null,
+  "notes": "Migrated from pre-provenance v1 result artifact. Unverified metadata (git_commit, per-run timestamp when overwritten) is explicitly labeled 'legacy_unknown'."
+}
