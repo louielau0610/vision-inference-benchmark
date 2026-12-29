@@ -36,6 +36,6 @@ adaptive_precision:
   risk_epsilons: [0.0001, 0.0005, 0.001, 0.0025, 0.005]
   alternative_signals: [margin, max_prob, neg_entropy, logit_gap]
   timing_batch_sizes: [1, 8, 16, 32, 64]
-  timing_warmup_trials: 2
+  timing_warmup_trials: 1
   timing_trials: 10
-  timing_max_samples: 300
+  timing_max_samples: 250

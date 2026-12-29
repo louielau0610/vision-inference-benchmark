@@ -43,16 +43,19 @@ from vision_bench.provenance import fingerprint_strings
 logger = get_logger("benchmarks.exp_f")
 
 
-def _collect_logits_streaming(
+def _collect_logits_from_tensor(
     backend: PyTorchEagerBackend,
-    batch_iter_fn: Any,
+    full_x_cpu: torch.Tensor,
+    batch_size: int,
     device: torch.device,
 ) -> np.ndarray:
-    """Collect ordered float32 logits across all batches without holding full dataset in RAM."""
+    """Collect ordered float32 logits across all batches from pre-decoded CPU tensors."""
     outputs: list[np.ndarray] = []
+    n = full_x_cpu.shape[0]
     with torch.inference_mode():
-        for x_b, _ in batch_iter_fn():
-            out = backend.infer_device(x_b.to(device))
+        for start in range(0, n, batch_size):
+            x_b = full_x_cpu[start : start + batch_size].to(device, non_blocking=False)
+            out = backend.infer_device(x_b)
             outputs.append(out.detach().to(device="cpu", dtype=torch.float32).numpy())
     cuda_sync(device)
     return np.concatenate(outputs, axis=0)
@@ -177,25 +180,20 @@ def run_experiment_f(
             )
             sample_ids = [f"{s.wnid}/{s.path.name}" for s in ds.samples]
             labels_arr = np.array([s.imagenet1k_idx for s in ds.samples], dtype=np.int64)
-            sample_one = ds[0][0].unsqueeze(0)
-
-            def _make_iter(_ds: ImagenetteDataset = ds, _bs: int = cfg.eval_batch_size) -> Any:
-                loader = DataLoader(_ds, batch_size=_bs, shuffle=False, drop_last=False)
-                for x_b, y_b, _ in loader:
-                    yield x_b, y_b
+            # Decode all images ONCE per model so FP32 and all low-precision modes see identical
+            # preprocessed tensors without repeating CPU PIL decoding 5x.
+            loader = DataLoader(ds, batch_size=cfg.eval_batch_size, shuffle=False, drop_last=False)
+            full_x_cpu = torch.cat([x_b for x_b, _, _ in loader], dim=0)
+            sample_one = full_x_cpu[:1]
         else:
             ds = None
             n_syn = max(20, cfg.max_samples)
-            full_x = generate_synthetic_batch(
+            full_x_cpu = generate_synthetic_batch(
                 n_syn, 3, loaded.spec.input_size, loaded.spec.input_size, seed=seed
             )
             sample_ids = [f"syn_{i:05d}" for i in range(n_syn)]
             labels_arr = np.array([i % 10 for i in range(n_syn)], dtype=np.int64)
-            sample_one = full_x[:1]
-
-            def _make_iter(_fx: torch.Tensor = full_x, _bs: int = cfg.eval_batch_size) -> Any:
-                for start in range(0, _fx.shape[0], _bs):
-                    yield _fx[start : start + _bs], None
+            sample_one = full_x_cpu[:1]
 
         split = stratified_calibration_eval_split(
             labels=labels_arr,
@@ -214,8 +212,11 @@ def run_experiment_f(
         configure_tf32(False)
         fp32_backend = PyTorchEagerBackend()
         fp32_backend.prepare(loaded, sample_one, device, "fp32", cache_dir)
-        fp32_logits_all = _collect_logits_streaming(fp32_backend, _make_iter, device)
+        fp32_logits_all = _collect_logits_from_tensor(
+            fp32_backend, full_x_cpu, cfg.eval_batch_size, device
+        )
         fp32_backend.cleanup()
+        logger.info("Exp F collected FP32 reference logits for model=%s (n=%d)", model_name, len(sample_ids))
 
         fp32_cal = fp32_logits_all[cal_idx]
         fp32_eval = fp32_logits_all[eval_idx]
@@ -227,11 +228,13 @@ def run_experiment_f(
         timing_indices = _select_stratified_timing_subset(
             split.eval_indices, labels_arr, cfg.timing_max_samples, seed=seed
         )
-        if is_real and ds is not None:
-            timing_tensors_cpu = torch.stack([ds[i][0] for i in timing_indices], dim=0)
-        else:
-            timing_tensors_cpu = full_x[timing_indices]
+        timing_indices_b1 = _select_stratified_timing_subset(
+            split.eval_indices, labels_arr, min(80, cfg.timing_max_samples), seed=seed
+        )
+        timing_tensors_cpu = full_x_cpu[timing_indices]
         timing_fp32_logits = fp32_logits_all[np.asarray(timing_indices, dtype=np.int64)]
+        timing_tensors_b1_cpu = full_x_cpu[timing_indices_b1]
+        timing_fp32_logits_b1 = fp32_logits_all[np.asarray(timing_indices_b1, dtype=np.int64)]
 
         for low_prec in cfg.low_precisions:
             probe = PyTorchEagerBackend()
@@ -251,7 +254,9 @@ def run_experiment_f(
 
             configure_tf32(False)
             probe.prepare(loaded, sample_one, device, low_prec, cache_dir)
-            low_logits_all = _collect_logits_streaming(probe, _make_iter, device)
+            low_logits_all = _collect_logits_from_tensor(
+                probe, full_x_cpu, cfg.eval_batch_size, device
+            )
             probe.cleanup()
 
             low_cal = low_logits_all[cal_idx]
@@ -477,10 +482,14 @@ def run_experiment_f(
             ]
 
             for bs in cfg.timing_batch_sizes:
+                # For B=1, use up to 80 stratified held-out images (80 * 10 trials = 800 per-batch samples)
+                # to preserve ample P99 sample size while avoiding multi-hour B=1 kernel-launch loops.
+                bs_tensors_cpu = timing_tensors_b1_cpu if bs == 1 else timing_tensors_cpu
+                bs_fp32_logits = timing_fp32_logits_b1 if bs == 1 else timing_fp32_logits
                 # Partition held-out real tensors into batches (preserving incomplete tail batch!)
                 batches_dev = [
-                    timing_tensors_cpu[s : s + bs].to(device)
-                    for s in range(0, timing_tensors_cpu.shape[0], bs)
+                    bs_tensors_cpu[s : s + bs].to(device)
+                    for s in range(0, bs_tensors_cpu.shape[0], bs)
                 ]
                 cuda_sync(device)
 
@@ -564,9 +573,9 @@ def run_experiment_f(
                     # Verify real online output residual disagreement vs FP32 reference
                     on_lg = online_logits_check[p_name]
                     on_flips = int(
-                        np.sum(np.argmax(on_lg, axis=1) != np.argmax(timing_fp32_logits, axis=1))
+                        np.sum(np.argmax(on_lg, axis=1) != np.argmax(bs_fp32_logits, axis=1))
                     )
-                    on_disagree_rate = on_flips / timing_fp32_logits.shape[0]
+                    on_disagree_rate = on_flips / bs_fp32_logits.shape[0]
 
                     fb_sizes = runs[0]["fallback_batch_sizes"]
                     fb_size_summary = {
@@ -586,7 +595,7 @@ def run_experiment_f(
                             "signal": p_sig,
                             "threshold": p_tau,
                             "batch_size": bs,
-                            "num_samples": int(timing_tensors_cpu.shape[0]),
+                            "num_samples": int(bs_tensors_cpu.shape[0]),
                             "num_batches": len(batches_dev),
                             "last_batch_size": int(batches_dev[-1].shape[0]),
                             "num_trials": len(runs),
@@ -638,7 +647,7 @@ def run_experiment_f(
             engine.cleanup()
             logger.info("Exp F completed model=%s low_precision=%s", model_name, low_prec)
 
-        del loaded, fp32_logits_all, timing_tensors_cpu
+        del loaded, full_x_cpu, fp32_logits_all, timing_tensors_cpu, timing_tensors_b1_cpu
         gc.collect()
         if device.type == "cuda":
             torch.cuda.empty_cache()

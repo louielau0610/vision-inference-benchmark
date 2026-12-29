@@ -16,6 +16,14 @@ from vision_bench.provenance import (
     load_suite_manifest,
     validate_suite_manifest,
 )
+from vision_bench.visualization.adaptive_plots import (
+    plot_adaptive_risk_throughput_pareto,
+    plot_adaptive_runtime_overhead,
+    plot_fallback_vs_residual_disagreement,
+    plot_policy_comparison_architectures,
+    plot_region_workload_scaling,
+    plot_threshold_vs_latency,
+)
 from vision_bench.visualization.architecture import generate_architecture_diagram
 from vision_bench.visualization.style import (
     PALETTE,
@@ -971,6 +979,79 @@ def _write_markdown_report(
                 )
         lines.append("")
 
+    if exp_f:
+        lines.extend(["## Experiment F — Confidence-Aware Adaptive Precision Inference", ""])
+        lines.append(
+            f"- **Reference Precision**: {exp_f.get('reference_precision')} | "
+            f"**Dataset**: `{exp_f.get('dataset')}` | **TF32 Allowed**: {exp_f.get('reference_tf32_state', {}).get('tf32_matmul_allowed')}"
+        )
+        lines.append(f"- **Data Reuse Disclosure**: {exp_f.get('data_reuse_disclosure', '')}")
+        lines.append("")
+        sig_rows = exp_f.get("signal_discriminative_power", [])
+        if sig_rows:
+            lines.extend(["### Observable Confidence Signal Discriminative Power (Held-Out Eval)", ""])
+            lines.append("| Model | Low Precision | Signal | Oracle-Only | Eval Flips / N | AUROC | Avg Precision |")
+            lines.append("|---|---|---|---|---:|---:|---:|")
+            for sr in sig_rows:
+                ev = sr.get("eval", {})
+                auroc = f"{ev['auroc']:.4f}" if ev.get("auroc") is not None else "N/A"
+                ap = f"{ev['average_precision']:.4f}" if ev.get("average_precision") is not None else "N/A"
+                lines.append(
+                    f"| {sr['model']} | {sr['low_precision']} | `{sr['signal']}` | {sr['oracle_only']} | "
+                    f"{ev.get('num_flips', 0)}/{ev.get('num_samples', 0)} | {auroc} | {ap} |"
+                )
+            lines.append("")
+
+        online = exp_f.get("online_systems_benchmark", [])
+        if online:
+            lines.extend(["### Real Online Executed Adaptive Inference (Representative Batch Size B=32)", ""])
+            lines.append(
+                "| Model | Low Prec | Policy | Fallback (%) | Real Lat (ms) | Linear Est (ms) | Throughput (img/s) | Speedup vs FP32 | Peak Mem (MiB) | Copy Overhead (MiB) |"
+            )
+            lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|")
+            rep_rows = [r for r in online if r.get("batch_size") == 32] or online[:24]
+            for r in rep_rows:
+                lines.append(
+                    f"| {r['model']} | {r['low_precision']} | `{r['policy_name']}` | "
+                    f"{r['fallback_rate'] * 100:.2f} | {r['total_ms_mean']:.2f} ± {r['total_ms_std']:.2f} | "
+                    f"{r['theoretical_linear_cost_ms']:.2f} | {r['throughput_ips_mean']:.1f} | "
+                    f"{r['speedup_vs_fp32']:.2f}× | {r['peak_memory_mb']:.1f} | "
+                    f"{r['model_copy_overhead_mb']:.1f} |"
+                )
+            lines.append("")
+
+    if exp_f2:
+        lines.extend(["## Experiment F2 — Shared-Image + Batched Focal-Crop Region Workload", ""])
+        lines.append(f"- **Evidence Scope**: {exp_f2.get('evidence_scope', '')}")
+        bsum = exp_f2.get("box_count_summary", {})
+        lines.append(
+            f"- **Dataset**: `{exp_f2.get('dataset')}` ({bsum.get('num_images', '?')} images, "
+            f"{bsum.get('total_regions', '?')} GT regions, mean {bsum.get('mean_boxes_per_image', 0.0):.1f}/img)"
+        )
+        vsa = exp_f2.get("view_disagreement_signal_analysis", {})
+        if vsa:
+            lines.append(
+                f"- **View-Disagreement Signal Check**: Spearman ρ = {vsa.get('spearman_rho', 0.0):.4f} "
+                f"(p = {vsa.get('p_value', 1.0):.4f}) against FP16 L2 feature drift "
+                f"(mean drift = {vsa.get('mean_fp16_feature_l2_drift', 0.0):.5f})."
+            )
+        lines.append("")
+        lines.append(
+            "| Config | Mode | Crop B | Precision | Total (ms) | Full-Img (ms) | Crops (ms) | Fallback (ms) | Regions/s | Speedup | Peak Mem (MiB) | Feature Cos |"
+        )
+        lines.append("|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in exp_f2.get("records", []):
+            par = r.get("parity", {})
+            cos_s = f"{par['feature_cosine_mean']:.6f}" if par.get("feature_cosine_mean") is not None else "—"
+            lines.append(
+                f"| `{r['config_label']}` | {r['mode']} | {r['crop_batch_size']} | {r['precision']} | "
+                f"{r['total_ms_mean']:.1f} ± {r['total_ms_std']:.1f} | {r['full_image_encode_ms_mean']:.1f} | "
+                f"{r['focal_crop_encode_ms_mean']:.1f} | {r['fallback_ms_mean']:.1f} | "
+                f"{r['regions_per_sec_mean']:.1f} | {r['speedup_vs_sequential']:.2f}× | "
+                f"{r['peak_memory_mb']:.1f} | {cos_s} |"
+            )
+        lines.append("")
+
     if figures:
         lines.extend(["## Generated Figures", ""])
         for fig_p in sorted(p for p in figures if p.suffix == ".png"):
@@ -1047,6 +1128,14 @@ def generate_all_reports_and_figures(
         generated.extend(plot_backend_speedup(exp_d, out_figs))
     if exp_e:
         generated.extend(plot_profiling_ab(exp_e, out_figs))
+    if exp_f:
+        generated.extend(plot_adaptive_risk_throughput_pareto(exp_f, out_figs))
+        generated.extend(plot_fallback_vs_residual_disagreement(exp_f, out_figs))
+        generated.extend(plot_threshold_vs_latency(exp_f, out_figs))
+        generated.extend(plot_policy_comparison_architectures(exp_f, out_figs))
+        generated.extend(plot_adaptive_runtime_overhead(exp_f, out_figs))
+    if exp_f2:
+        generated.extend(plot_region_workload_scaling(exp_f2, out_figs))
 
     report_path = _write_markdown_report(
         input_dir=in_path,
