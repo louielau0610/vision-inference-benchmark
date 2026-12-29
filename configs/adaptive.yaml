@@ -1,0 +1,41 @@
+# Experiment F: Confidence-Aware Adaptive Precision Inference
+name: adaptive
+seed: 42
+device: cuda
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/full_gpu
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: false
+
+backend_comparison:
+  enabled: false
+
+profiling:
+  enabled: false
+
+adaptive_precision:
+  enabled: true
+  models: [resnet50, mobilenet_v3_large, vit_b_16]
+  low_precisions: [fp16_amp, bf16_amp, fp16_cast, bf16_cast]
+  dataset: imagenette
+  max_samples: 3925
+  calibration_fraction: 0.30
+  eval_batch_size: 32
+  margin_thresholds: [0.001, 0.005, 0.01, 0.02, 0.05, 0.10, 0.15, 0.20]
+  risk_epsilons: [0.0001, 0.0005, 0.001, 0.0025, 0.005]
+  alternative_signals: [margin, max_prob, neg_entropy, logit_gap]
+  timing_batch_sizes: [1, 8, 16, 32, 64]
+  timing_warmup_trials: 2
+  timing_trials: 10
+  timing_max_samples: 300
