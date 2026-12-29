@@ -1,0 +1,41 @@
+# Experiment F2: Shared-Image + Batched Focal-Crop Multi-Region Vision Workload (Public COCO 2017)
+name: region_workload
+seed: 42
+device: cuda
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/full_gpu
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: false
+
+backend_comparison:
+  enabled: false
+
+profiling:
+  enabled: false
+
+adaptive_precision:
+  enabled: false
+
+region_workload:
+  enabled: true
+  backbone: vit_b_16
+  dataset: coco_regions
+  num_images: 50
+  min_regions_per_image: 4
+  max_regions_per_image: 16
+  crop_batch_sizes: [1, 4, 8, 16]
+  precisions: [fp32, fp16_amp]
+  warmup_trials: 1
+  num_trials: 5
+  adaptive_cosine_threshold: 0.70

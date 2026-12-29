@@ -111,8 +111,23 @@ def ensure_coco_val_subset(
     """Download COCO 2017 val annotations and cache a compact real subset of multi-object images."""
     subset_dir = Path(data_dir) / "coco_val2017_subset"
     manifest_path = subset_dir / "manifest.json"
+    existing_images: list[dict[str, object]] = []
     if manifest_path.exists():
-        return subset_dir
+        existing_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing_images = list(existing_data.get("images", []))
+        img_dir_check = subset_dir / "images"
+        all_present = all(
+            (img_dir_check / str(entry["file_name"])).exists() for entry in existing_images
+        )
+        if len(existing_images) >= max_images and all_present:
+            return subset_dir
+        if not download:
+            if existing_images and all_present:
+                return subset_dir
+            raise FileNotFoundError(
+                f"COCO subset at {subset_dir} has {len(existing_images)} images (< {max_images}) "
+                "and download=False."
+            )
 
     if not download:
         raise FileNotFoundError(
@@ -151,7 +166,18 @@ def ensure_coco_val_subset(
     eligible_ids.sort()
     rng = random.Random(seed)
     rng.shuffle(eligible_ids)
-    selected_ids = eligible_ids[:max_images]
+
+    # Preserve any previously cached prefix so older experiments remain reproducible.
+    existing_ids = [int(e["image_id"]) for e in existing_images]
+    seen = set(existing_ids)
+    selected_ids = list(existing_ids)
+    for img_id in eligible_ids:
+        if len(selected_ids) >= max_images:
+            break
+        if img_id not in seen:
+            selected_ids.append(img_id)
+            seen.add(img_id)
+    selected_ids = selected_ids[:max_images]
 
     manifest_entries = []
     for img_id in selected_ids:
