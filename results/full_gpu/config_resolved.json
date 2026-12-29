@@ -1,0 +1,134 @@
+{
+  "name": "full_gpu",
+  "seed": 42,
+  "device": "cuda",
+  "pretrained": true,
+  "allow_tf32": false,
+  "randomize_order": true,
+  "output_dir": "results/full_gpu",
+  "data_dir": "data",
+  "cache_dir": "cache",
+  "batch_scaling": {
+    "enabled": true,
+    "models": [
+      "resnet50",
+      "vit_b_16",
+      "mobilenet_v3_large"
+    ],
+    "batch_sizes": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64,
+      128
+    ],
+    "precisions": [
+      "fp32",
+      "fp16_amp",
+      "bf16_amp"
+    ],
+    "warmup_iters": 10,
+    "timed_iters": 30,
+    "num_trials": 5,
+    "input_size": 224,
+    "include_e2e_transfer": true
+  },
+  "precision_reliability": {
+    "enabled": true,
+    "models": [
+      "resnet50",
+      "vit_b_16",
+      "mobilenet_v3_large"
+    ],
+    "precisions": [
+      "fp32",
+      "fp32_tf32",
+      "fp16_amp",
+      "bf16_amp",
+      "fp16_cast",
+      "bf16_cast"
+    ],
+    "dataset": "imagenette",
+    "max_samples": 3925,
+    "batch_size": 32,
+    "confidence_bins": [
+      0.0,
+      0.1,
+      0.3,
+      0.5,
+      0.7,
+      0.9,
+      1.01
+    ]
+  },
+  "region_batching": {
+    "enabled": false,
+    "models": [
+      "resnet50",
+      "vit_b_16"
+    ],
+    "strategies": [
+      "sequential",
+      "per_image",
+      "cross_image",
+      "dynamic_microbatch"
+    ],
+    "regions_per_image": [
+      1,
+      4,
+      8,
+      16,
+      32,
+      64
+    ],
+    "num_images": 8,
+    "max_batch_size": 32,
+    "precision": "fp32",
+    "warmup_trials": 2,
+    "num_trials": 5,
+    "dataset": "imagenette_regions",
+    "input_size": 224
+  },
+  "backend_comparison": {
+    "enabled": true,
+    "models": [
+      "resnet50",
+      "vit_b_16",
+      "mobilenet_v3_large"
+    ],
+    "backends": [
+      "pytorch_eager",
+      "onnxruntime",
+      "torch_compile",
+      "tensorrt"
+    ],
+    "batch_sizes": [
+      1,
+      8,
+      32
+    ],
+    "precisions": [
+      "fp32",
+      "fp16_cast"
+    ],
+    "warmup_iters": 10,
+    "timed_iters": 30,
+    "num_trials": 5,
+    "input_size": 224,
+    "strict_no_cpu_fallback": true
+  },
+  "profiling": {
+    "enabled": false,
+    "model": "resnet50",
+    "num_images": 8,
+    "regions_per_image": 32,
+    "max_batch_size": 32,
+    "precision": "fp16_amp",
+    "warmup_trials": 3,
+    "num_trials": 10,
+    "export_chrome_trace": false
+  }
+}

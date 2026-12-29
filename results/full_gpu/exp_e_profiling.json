@@ -1,0 +1,551 @@
+{
+  "experiment": "exp_e_profiling",
+  "model": "resnet50",
+  "model_meta": {
+    "name": "resnet50",
+    "family": "cnn",
+    "pretrained": true,
+    "weights_version": "ResNet50_Weights.IMAGENET1K_V2",
+    "num_parameters": 25557032,
+    "input_size": 224,
+    "num_classes": 1000
+  },
+  "dataset": "imagenette_regions",
+  "device": "cuda",
+  "precision": "fp16_amp",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "workload": {
+    "num_images": 8,
+    "regions_per_image": 32,
+    "total_regions": 256,
+    "max_batch_size": 32
+  },
+  "bottleneck_diagnosis": "In baseline PIL CPU crop/resize pipeline (8 images x 32 regions = 256 crops on cuda), preprocessing + host-to-device transfer accounted for 60.8% (807.65 ms) of total end-to-end latency (1328.32 ms), vs 36.2% (481.11 ms) for model forward execution.",
+  "profiler_snapshots": {
+    "baseline_pil_cpu": {
+      "total_ms": 1328.3217000134755,
+      "preprocess_ms": 807.647000066936,
+      "inference_ms": 481.11399996560067,
+      "preprocess_share_pct": 60.8,
+      "inference_share_pct": 36.22,
+      "peak_memory_mb": 387.896484375,
+      "top_operators": [
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 1199.145,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 566.88,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 1338.236
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "count": 424,
+          "self_cpu_time_ms": 42.715,
+          "self_device_time_ms": 289.289,
+          "total_cpu_time_ms": 77.044
+        },
+        {
+          "name": "cudaDeviceSynchronize",
+          "count": 20,
+          "self_cpu_time_ms": 123.79,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 123.79
+        },
+        {
+          "name": "aten::copy_",
+          "count": 1752,
+          "self_cpu_time_ms": 74.979,
+          "self_device_time_ms": 43.706,
+          "total_cpu_time_ms": 137.376
+        },
+        {
+          "name": "aten::cudnn_batch_norm",
+          "count": 424,
+          "self_cpu_time_ms": 36.04,
+          "self_device_time_ms": 77.262,
+          "total_cpu_time_ms": 81.498
+        },
+        {
+          "name": "cudaLaunchKernel",
+          "count": 2168,
+          "self_cpu_time_ms": 80.492,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 80.492
+        },
+        {
+          "name": "_ZN5cudnn26bn_fw_inf_1C11_kernel_NCHWI6__halffLb1ELi1EEEvT0_S2_17cudnnTensorStructPKT_S3_PS4_S3_PKS2_S9_S9_S9_S2_",
+          "count": 424,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 77.262,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "aten::cat",
+          "count": 8,
+          "self_cpu_time_ms": 70.662,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 72.021
+        },
+        {
+          "name": "aten::div",
+          "count": 256,
+          "self_cpu_time_ms": 63.008,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 72.213
+        },
+        {
+          "name": "aten::clamp_min_",
+          "count": 392,
+          "self_cpu_time_ms": 9.697,
+          "self_device_time_ms": 34.711,
+          "total_cpu_time_ms": 23.223
+        },
+        {
+          "name": "aten::add_",
+          "count": 128,
+          "self_cpu_time_ms": 4.01,
+          "self_device_time_ms": 40.089,
+          "total_cpu_time_ms": 8.166
+        }
+      ]
+    },
+    "opt_tensor_preprocess": {
+      "total_ms": 573.9559999783523,
+      "preprocess_ms": 82.05799999996088,
+      "inference_ms": 469.5728999504354,
+      "preprocess_share_pct": 14.3,
+      "inference_share_pct": 81.81,
+      "peak_memory_mb": 403.84423828125,
+      "top_operators": [
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 555.419,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "count": 424,
+          "self_cpu_time_ms": 34.314,
+          "self_device_time_ms": 289.289,
+          "total_cpu_time_ms": 57.394
+        },
+        {
+          "name": "cudaDeviceSynchronize",
+          "count": 21,
+          "self_cpu_time_ms": 206.009,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 206.009
+        },
+        {
+          "name": "aten::cudnn_batch_norm",
+          "count": 424,
+          "self_cpu_time_ms": 27.512,
+          "self_device_time_ms": 77.512,
+          "total_cpu_time_ms": 61.202
+        },
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 91.49,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 578.362
+        },
+        {
+          "name": "_ZN5cudnn26bn_fw_inf_1C11_kernel_NCHWI6__halffLb1ELi1EEEvT0_S2_17cudnnTensorStructPKT_S3_PS4_S3_PKS2_S9_S9_S9_S2_",
+          "count": 424,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 77.512,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "cudaLaunchKernel",
+          "count": 2720,
+          "self_cpu_time_ms": 68.78,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 68.78
+        },
+        {
+          "name": "aten::add_",
+          "count": 128,
+          "self_cpu_time_ms": 2.872,
+          "self_device_time_ms": 39.74,
+          "total_cpu_time_ms": 5.788
+        },
+        {
+          "name": "aten::clamp_min_",
+          "count": 392,
+          "self_cpu_time_ms": 7.727,
+          "self_device_time_ms": 34.637,
+          "total_cpu_time_ms": 16.181
+        },
+        {
+          "name": "_ZN7cutlass7Kernel2I61cutlass_80_tensorop_f16_s16816gemm_f16_128x256_32x3_nn_align2EEvNT_6ParamsE",
+          "count": 88,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 40.99,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_15CUDAFunctor_addIN3c104HalfEEESt5arrayIPcLy3EELb0EEEviT0_T1_",
+          "count": 128,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 39.74,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_49_GLOBAL__N__a62a4dcd_16_TensorCompare_cu_71e06f4e19launch_clamp_scalarERNS_18TensorIteratorBaseEN3c106ScalarES6_NS0_6detail11ClampLimitsEENKUlvE_clEvENKUlvE6_clEvEUlNS5_4HalfEE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "count": 392,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 34.637,
+          "total_cpu_time_ms": 0.0
+        }
+      ]
+    },
+    "opt_tensor_preprocess_channels_last": {
+      "total_ms": 537.922499992419,
+      "preprocess_ms": 96.31029990850948,
+      "inference_ms": 417.7852999418974,
+      "preprocess_share_pct": 17.9,
+      "inference_share_pct": 77.67,
+      "peak_memory_mb": 422.21923828125,
+      "top_operators": [
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 517.138,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "count": 424,
+          "self_cpu_time_ms": 30.886,
+          "self_device_time_ms": 240.544,
+          "total_cpu_time_ms": 46.571
+        },
+        {
+          "name": "cudaDeviceSynchronize",
+          "count": 21,
+          "self_cpu_time_ms": 148.025,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 148.025
+        },
+        {
+          "name": "aten::cudnn_batch_norm",
+          "count": 424,
+          "self_cpu_time_ms": 27.667,
+          "self_device_time_ms": 76.171,
+          "total_cpu_time_ms": 63.856
+        },
+        {
+          "name": "region_inference_e2e",
+          "count": 1,
+          "self_cpu_time_ms": 102.478,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 541.157
+        },
+        {
+          "name": "_ZN5cudnn26bn_fw_inf_1C11_kernel_NHWCI6__halffLb1ELb1EEEvT0_S2_17cudnnTensorStructPKT_S3_PS4_S3_PKS2_S9_S9_S9_S2_ii",
+          "count": 424,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 76.171,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "cudaLaunchKernel",
+          "count": 2208,
+          "self_cpu_time_ms": 67.889,
+          "self_device_time_ms": 0.0,
+          "total_cpu_time_ms": 67.889
+        },
+        {
+          "name": "_ZN17cutlass__5x_cudnn6KernelI70cutlass_tensorop_f16_s16816fprop_optimized_f16_128x64_64x3_nhwc_align8EEvNT_6ParamsE",
+          "count": 72,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 56.011,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "aten::clamp_min_",
+          "count": 392,
+          "self_cpu_time_ms": 8.042,
+          "self_device_time_ms": 33.766,
+          "total_cpu_time_ms": 17.945
+        },
+        {
+          "name": "aten::add_",
+          "count": 128,
+          "self_cpu_time_ms": 3.217,
+          "self_device_time_ms": 36.693,
+          "total_cpu_time_ms": 6.595
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_15CUDAFunctor_addIN3c104HalfEEESt5arrayIPcLy3EELb0EEEviT0_T1_",
+          "count": 128,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 36.693,
+          "total_cpu_time_ms": 0.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_49_GLOBAL__N__a62a4dcd_16_TensorCompare_cu_71e06f4e19launch_clamp_scalarERNS_18TensorIteratorBaseEN3c106ScalarES6_NS0_6detail11ClampLimitsEENKUlvE_clEvENKUlvE6_clEvEUlNS5_4HalfEE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "count": 392,
+          "self_cpu_time_ms": 0.0,
+          "self_device_time_ms": 33.766,
+          "total_cpu_time_ms": 0.0
+        }
+      ]
+    }
+  },
+  "ab_comparison": [
+    {
+      "variant": "baseline_pil_cpu",
+      "num_trials": 10,
+      "total_ms_mean": 1215.1401200011605,
+      "total_ms_median": 1189.2878000071505,
+      "total_ms_std": 81.13292411788731,
+      "total_ms_p95": 1312.3799899956794,
+      "total_ms_ci95_low": 1167.406925500327,
+      "total_ms_ci95_high": 1262.727645251216,
+      "preprocess_ms_mean": 749.7541999997338,
+      "inference_ms_mean": 433.14988999045454,
+      "preprocess_share_pct": 61.701048929157054,
+      "regions_per_sec_mean": 211.51817991683976,
+      "regions_per_sec_ci95_low": 203.32470802271934,
+      "regions_per_sec_ci95_high": 219.8110920550271,
+      "speedup_vs_baseline": 1.0,
+      "peak_memory_mb": 388.646484375,
+      "memory_delta_mb_vs_baseline": 0.0,
+      "paired_latency_diff_ms": null,
+      "paired_throughput_diff_rps": null,
+      "numerical_parity_vs_baseline": {
+        "strategy": "cross_image",
+        "reference_strategy": "cross_image",
+        "num_reference": 256,
+        "num_candidate": 256,
+        "missing_predictions": 0,
+        "extra_predictions": 0,
+        "ordering_exact": true,
+        "id_mapping_exact": true,
+        "top1_agreement": 1.0,
+        "top1_flip_count": 0,
+        "mean_abs_logit_diff": 0.0,
+        "max_abs_logit_diff": 0.0
+      },
+      "raw_trial_total_ms": [
+        1191.1693000001833,
+        1126.5432999935,
+        1117.251599993324,
+        1129.1736999992281,
+        1301.3130000035744,
+        1294.1108000231907,
+        1187.4063000141177,
+        1299.4953999877907,
+        1321.4347999892198,
+        1183.5030000074767
+      ],
+      "raw_trial_preprocess_ms": [
+        718.004199967254,
+        657.2539000189863,
+        648.2587000064086,
+        659.6536999568343,
+        844.0253000298981,
+        830.6474999699276,
+        724.1657000267878,
+        836.1233999603428,
+        858.1560000311583,
+        721.2536000297405
+      ],
+      "raw_trial_inference_ms": [
+        433.7873999029398,
+        433.2791999913752,
+        433.1933000066783,
+        433.47899997024797,
+        433.12960004550405,
+        433.16970000159927,
+        432.9798999824561,
+        432.7075000037439,
+        432.7314000111073,
+        433.0418999888934
+      ]
+    },
+    {
+      "variant": "opt_tensor_preprocess",
+      "num_trials": 10,
+      "total_ms_mean": 508.71321000158787,
+      "total_ms_median": 506.8104499951005,
+      "total_ms_std": 5.14649652465543,
+      "total_ms_p95": 518.0640000020503,
+      "total_ms_ci95_low": 506.15830675160396,
+      "total_ms_ci95_high": 512.061633505291,
+      "preprocess_ms_mean": 60.4752300074324,
+      "inference_ms_mean": 428.4031799994409,
+      "preprocess_share_pct": 11.887882763501196,
+      "regions_per_sec_mean": 503.27620312511056,
+      "regions_per_sec_ci95_low": 500.0356179187467,
+      "regions_per_sec_ci95_high": 505.7776019782828,
+      "speedup_vs_baseline": 2.3886545426987587,
+      "peak_memory_mb": 403.59423828125,
+      "memory_delta_mb_vs_baseline": 14.94775390625,
+      "paired_latency_diff_ms": {
+        "n_pairs": 10,
+        "mean_diff": -706.4269099995727,
+        "ci95_low": -755.420242248947,
+        "ci95_high": -657.0370287456171,
+        "relative_change_pct": -58.13542803597811
+      },
+      "paired_throughput_diff_rps": {
+        "n_pairs": 10,
+        "mean_diff": 291.75802320827074,
+        "ci95_low": 281.5656390641882,
+        "ci95_high": 301.6233614577853,
+        "relative_change_pct": 137.9351993871061
+      },
+      "numerical_parity_vs_baseline": {
+        "strategy": "cross_image",
+        "reference_strategy": "cross_image",
+        "num_reference": 256,
+        "num_candidate": 256,
+        "missing_predictions": 0,
+        "extra_predictions": 0,
+        "ordering_exact": true,
+        "id_mapping_exact": true,
+        "top1_agreement": 0.95703125,
+        "top1_flip_count": 11,
+        "mean_abs_logit_diff": 0.031226134358672424,
+        "max_abs_logit_diff": 1.41015625
+      },
+      "raw_trial_total_ms": [
+        514.9289999972098,
+        505.9260000125505,
+        520.6290000060108,
+        506.86080000014044,
+        503.9186000067275,
+        509.1813000035472,
+        505.6326999911107,
+        505.7788999984041,
+        506.76009999006055,
+        507.51570001011714
+      ],
+      "raw_trial_preprocess_ms": [
+        66.76549997064285,
+        58.077999972738326,
+        71.2344000057783,
+        58.58219999936409,
+        56.59749999176711,
+        60.91320005361922,
+        58.48150001838803,
+        57.011400058399886,
+        57.92659998405725,
+        59.16200001956895
+      ],
+      "raw_trial_inference_ms": [
+        428.4297999693081,
+        427.6033000496682,
+        430.40429992834106,
+        428.1720999570098,
+        428.26940008671954,
+        428.35330005618744,
+        427.8751000238117,
+        429.28779998328537,
+        427.7452999376692,
+        427.8914000024088
+      ]
+    },
+    {
+      "variant": "opt_tensor_preprocess_channels_last",
+      "num_trials": 10,
+      "total_ms_mean": 465.3091200016206,
+      "total_ms_median": 462.76700000453275,
+      "total_ms_std": 11.631350946453114,
+      "total_ms_p95": 484.3535149921081,
+      "total_ms_ci95_low": 459.32413875598286,
+      "total_ms_ci95_high": 473.31013024690037,
+      "preprocess_ms_mean": 65.53112000110559,
+      "inference_ms_mean": 380.2718600112712,
+      "preprocess_share_pct": 14.083351729894602,
+      "regions_per_sec_mean": 550.4719050232048,
+      "regions_per_sec_ci95_low": 541.4177615931382,
+      "regions_per_sec_ci95_high": 557.4036270763507,
+      "speedup_vs_baseline": 2.611468522252322,
+      "peak_memory_mb": 422.21923828125,
+      "memory_delta_mb_vs_baseline": 33.57275390625,
+      "paired_latency_diff_ms": {
+        "n_pairs": 10,
+        "mean_diff": -749.8309999995399,
+        "ci95_low": -800.9466585009795,
+        "ci95_high": -700.1370970018615,
+        "relative_change_pct": -61.70736918791092
+      },
+      "paired_throughput_diff_rps": {
+        "n_pairs": 10,
+        "mean_diff": 338.95372510636497,
+        "ci95_low": 325.69862578644626,
+        "ci95_high": 351.8433058018783,
+        "relative_change_pct": 160.24803411206904
+      },
+      "numerical_parity_vs_baseline": {
+        "strategy": "cross_image",
+        "reference_strategy": "cross_image",
+        "num_reference": 256,
+        "num_candidate": 256,
+        "missing_predictions": 0,
+        "extra_predictions": 0,
+        "ordering_exact": true,
+        "id_mapping_exact": true,
+        "top1_agreement": 0.95703125,
+        "top1_flip_count": 11,
+        "mean_abs_logit_diff": 0.031226690109120683,
+        "max_abs_logit_diff": 1.4140625
+      },
+      "raw_trial_total_ms": [
+        467.1164999890607,
+        461.54640000895597,
+        458.757800020976,
+        462.7725000027567,
+        462.7615000063088,
+        466.30369999911636,
+        473.29009999521077,
+        456.26700000138953,
+        450.87030000286177,
+        493.40539998956956
+      ],
+      "raw_trial_preprocess_ms": [
+        66.73199994838797,
+        61.48930004565045,
+        59.653199976310134,
+        63.84049996268004,
+        63.376300007803366,
+        66.39960000757128,
+        73.03220007452182,
+        56.24750003335066,
+        52.71849993732758,
+        91.82210001745261
+      ],
+      "raw_trial_inference_ms": [
+        380.18219999503344,
+        380.39069998194464,
+        380.25840002228506,
+        379.3672999890987,
+        380.3218000102788,
+        379.87850001081824,
+        380.8563000347931,
+        380.80579999950714,
+        379.58290000096895,
+        381.07470006798394
+      ]
+    }
+  ]
+}

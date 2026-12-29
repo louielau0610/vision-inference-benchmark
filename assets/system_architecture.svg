@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="829.08pt" height="313.776pt" viewBox="0 0 829.08 313.776" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-29T22:19:07.669341</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 313.776 
+L 829.08 313.776 
+L 829.08 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 25.614 190.7064 
+L 158.976 190.7064 
+Q 166.788 190.7064 166.788 182.9448 
+L 166.788 69.8472 
+Q 166.788 62.0856 158.976 62.0856 
+L 25.614 62.0856 
+Q 17.802 62.0856 17.802 69.8472 
+L 17.802 182.9448 
+Q 17.802 190.7064 25.614 190.7064 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #f0f7fc; stroke: #0072b2; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 187.434 190.7064 
+L 329.166 190.7064 
+Q 336.978 190.7064 336.978 182.9448 
+L 336.978 69.8472 
+Q 336.978 62.0856 329.166 62.0856 
+L 187.434 62.0856 
+Q 179.622 62.0856 179.622 69.8472 
+L 179.622 182.9448 
+Q 179.622 190.7064 187.434 190.7064 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #effaf5; stroke: #009e73; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 357.624 190.7064 
+L 504.936 190.7064 
+Q 512.748 190.7064 512.748 182.9448 
+L 512.748 69.8472 
+Q 512.748 62.0856 504.936 62.0856 
+L 357.624 62.0856 
+Q 349.812 62.0856 349.812 69.8472 
+L 349.812 182.9448 
+Q 349.812 190.7064 357.624 190.7064 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #fdf4ef; stroke: #d55e00; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 533.394 190.7064 
+L 661.176 190.7064 
+Q 668.988 190.7064 668.988 182.9448 
+L 668.988 69.8472 
+Q 668.988 62.0856 661.176 62.0856 
+L 533.394 62.0856 
+Q 525.582 62.0856 525.582 69.8472 
+L 525.582 182.9448 
+Q 525.582 190.7064 533.394 190.7064 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #faf2f7; stroke: #cc79a7; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 689.634 190.7064 
+L 803.466 190.7064 
+Q 811.278 190.7064 811.278 182.9448 
+L 811.278 69.8472 
+Q 811.278 62.0856 803.466 62.0856 
+L 689.634 62.0856 
+Q 681.822 62.0856 681.822 69.8472 
+L 681.822 182.9448 
+Q 681.822 190.7064 689.634 190.7064 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #f3f4f6; stroke: #2b2d42; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 25.614 290.4984 
+L 803.466 290.4984 
+Q 811.278 290.4984 811.278 282.7368 
+L 811.278 222.3072 
+Q 811.278 214.5456 803.466 214.5456 
+L 25.614 214.5456 
+Q 17.802 214.5456 17.802 222.3072 
+L 17.802 282.7368 
+Q 17.802 290.4984 25.614 290.4984 
+z
+" clip-path="url(#p6131f7e32b)" style="fill: #f9fafb; stroke: #9ca3af; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 13.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="414.54" y="32.753137" transform="rotate(-0 414.54 32.753137)">Vision Inference Benchmark — System Architecture</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 9.1px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #4b5563" x="414.54" y="49.596178" transform="rotate(-0 414.54 49.596178)">End-to-end reproducible workflow from dataset provenance and region micro-batching to backend execution, profiling, and statistical audit</text>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="92.295" y="88.685606" transform="rotate(-0 92.295 88.685606)">1. Inputs &amp; Models</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(72.722625 110.591259)">Datasets:</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(33.884734 121.239087)">• Synthetic (fixed-seed perf)</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(34.775844 132.550603)">• Imagenette -&gt; IN-1K (acc)</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(36.543969 143.871087)">• COCO Multi-Region Crops</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(31.271625 155.187087)">Registry: ResNet-50, ViT-B/16,</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(36.770109 166.879134)">MobileNetV3, CLIP ViT-B/32</text>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="258.3" y="88.685606" transform="rotate(-0 258.3 88.685606)">2. Batching &amp; Regions</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(201.061438 109.923087)">BBox Validation &amp; Clamping</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(235.979984 121.239087)">Strategies:</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(200.978797 132.555087)">• Sequential (golden parity)</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(202.623281 143.798697)">• Per-Image &amp; Cross-Image</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(204.623953 155.187087)">• Dynamic Micro-Batching</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(202.397781 166.503087)">OOM Backoff &amp; ID Ordering</text>
+   </g>
+   <g id="text_7">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="431.28" y="88.685606" transform="rotate(-0 431.28 88.685606)">3. Inference Backends</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(395.137219 110.717462)">Precision Policies:</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.835781 121.551072)">• FP32 (TF32 tracked) / INT8</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(379.336844 132.954837)">• FP16/BF16 AMP vs Cast</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(369.420609 144.183072)">Backends (No Silent Fallback):</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(364.847188 155.187087)">• PyTorch Eager &amp; torch.compile</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(372.357875 166.975228)">• ONNX Runtime CUDA / TRT</text>
+   </g>
+   <g id="text_9">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="597.285" y="88.685606" transform="rotate(-0 597.285 88.685606)">4. Instrumentation</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(541.528844 109.923087)">Warmup &amp; Synchronization</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(540.279625 121.125056)">CUDA Events / perf_counter</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(542.917719 132.555087)">Randomized Trial Ordering</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(538.380172 144.665462)">Peak Alloc &amp; Reserved VRAM</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(540.148297 155.187087)">torch.profiler (CPU + CUDA)</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(540.368031 166.503087)">Controlled A/B Optimization</text>
+   </g>
+   <g id="text_11">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="746.55" y="88.685606" transform="rotate(-0 746.55 88.685606)">5. Statistical Audit</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(698.493516 110.299134)">Mean, Median, P95/P99</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(710.776859 121.166697)">Bootstrap 95% CI</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(703.635813 133.349462)">Paired McNemar Test</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(700.815141 143.871087)">Logit MAE, CosSim, KL</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(701.526234 155.187087)">Margin-Stratified Flips</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(700.931734 166.462728)">JSON / CSV / SVG / MD</text>
+   </g>
+   <g id="text_13">
+    <text style="font-weight: 700; font-size: 10.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #111827" x="414.54" y="241.145606" transform="rotate(-0 414.54 241.145606)">Reproducibility, Governance &amp; CLI Control Plane</text>
+   </g>
+   <g id="text_14">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(167.153688 262.286994)">YAML Configs (quickstart / full_gpu / regions / profiling)   |   CLI: vision-bench doctor · run · regions · profile · report · data</text>
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #374151" transform="translate(133.246047 273.602994)">Environment Snapshot (OS, CPU, GPU SM, Driver, CUDA, ORT Providers, TF32, Git SHA)   |   pytest Parity Suite + Ruff + GitHub Actions CI</text>
+   </g>
+   <g id="patch_8">
+    <path d="M 165.43782 126.396 
+Q 173.204456 126.396 179.182237 126.396 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 173.582237 123.596 
+L 179.182237 126.396 
+L 173.582237 129.196 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 335.62782 126.396 
+Q 343.394456 126.396 349.372237 126.396 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 343.772237 123.596 
+L 349.372237 126.396 
+L 343.772237 129.196 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 511.39782 126.396 
+Q 519.164456 126.396 525.142237 126.396 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 519.542237 123.596 
+L 525.142237 126.396 
+L 519.542237 129.196 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 667.63782 126.396 
+Q 675.404456 126.396 681.382237 126.396 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 675.782237 123.596 
+L 681.382237 126.396 
+L 675.782237 129.196 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 92.016 215.873196 
+Q 92.016 202.626573 92.016 191.168804 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 89.216 196.768804 
+L 92.016 191.168804 
+L 94.816 196.768804 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 258.3 215.873196 
+Q 258.3 202.626573 258.3 191.168804 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 255.5 196.768804 
+L 258.3 191.168804 
+L 261.1 196.768804 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_14">
+    <path d="M 431.28 215.873196 
+Q 431.28 202.626573 431.28 191.168804 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 428.48 196.768804 
+L 431.28 191.168804 
+L 434.08 196.768804 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_15">
+    <path d="M 597.006 215.873196 
+Q 597.006 202.626573 597.006 191.168804 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 594.206 196.768804 
+L 597.006 191.168804 
+L 599.806 196.768804 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="patch_16">
+    <path d="M 746.55 215.873196 
+Q 746.55 202.626573 746.55 191.168804 
+" style="fill: none; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 743.75 196.768804 
+L 746.55 191.168804 
+L 749.35 196.768804 
+z
+" style="fill: #4b5563; stroke: #4b5563; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p6131f7e32b">
+   <rect x="7.2" y="7.2" width="814.68" height="299.376"/>
+  </clipPath>
+ </defs>
+</svg>

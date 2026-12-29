@@ -1,0 +1,8 @@
+{
+  "suite_name": "full_gpu",
+  "device": "cuda",
+  "seed": 42,
+  "experiments_run": [
+    "exp_d_backend_comparison"
+  ]
+}
