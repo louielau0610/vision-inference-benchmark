@@ -138,6 +138,50 @@ class RegionWorkloadConfig:
 
 
 @dataclass
+class BaselineStabilityConfig:
+    """Configuration for Experiment G: GPU Telemetry, FP32 Baseline Stability & Adaptive Re-eval."""
+
+    enabled: bool = False
+    mode: str = "main"  # "pilot", "main", or "smoke"
+    primary_model: str = "vit_b_16"
+    control_models: list[str] = field(default_factory=lambda: ["resnet50"])
+    primary_batch_size: int = 32
+    extended_batch_sizes: list[int] = field(default_factory=lambda: [8, 16, 64])
+    dataset: str = "imagenette"
+    max_samples: int = 3925
+    calibration_fraction: float = 0.30
+    timing_max_samples: int = 250
+    num_sessions: int = 3
+    trials_per_session: int = 10
+    warmup_passes: int = 2
+    extended_trials: int = 5
+    history_trials: int = 5
+    process_isolation_trials: int = 5
+    telemetry_enabled: bool = True
+    telemetry_backend: str = "auto"  # "auto", "nvml", "nvidia_smi", "mock"
+    telemetry_interval_ms: float = 100.0
+    telemetry_overhead_pairs: int = 10
+    run_workload_history: bool = True
+    run_process_isolation: bool = True
+    run_timing_comparison: bool = True
+    run_operator_profiling: bool = True
+    run_adaptive_reevaluation: bool = True
+    adaptive_low_precision: str = "bf16_amp"
+    adaptive_margin_threshold: float = 0.02
+    fp32_drift_warn_pct: float = 5.0
+    fp32_drift_fail_pct: float = 10.0
+    max_trial_cv_warn_pct: float = 5.0
+    max_trial_cv_fail_pct: float = 15.0
+    max_cross_session_spread_warn_pct: float = 5.0
+    max_cross_session_spread_fail_pct: float = 12.0
+    min_telemetry_coverage_warn: float = 0.90
+    min_telemetry_coverage_fail: float = 0.70
+    max_clock_drop_warn_pct: float = 10.0
+    max_clock_drop_fail_pct: float = 20.0
+    min_trials_per_condition: int = 10
+
+
+@dataclass
 class SuiteConfig:
     """Top-level configuration for a reproducible benchmark run."""
 
@@ -159,6 +203,7 @@ class SuiteConfig:
     profiling: ProfilingConfig = field(default_factory=ProfilingConfig)
     adaptive_precision: AdaptivePrecisionConfig = field(default_factory=AdaptivePrecisionConfig)
     region_workload: RegionWorkloadConfig = field(default_factory=RegionWorkloadConfig)
+    baseline_stability: BaselineStabilityConfig = field(default_factory=BaselineStabilityConfig)
 
 
 def _merge_dataclass(cls: type[Any], data: dict[str, Any] | None) -> Any:
@@ -198,6 +243,7 @@ def load_config(path: str | Path) -> SuiteConfig:
         "profiling",
         "adaptive_precision",
         "region_workload",
+        "baseline_stability",
     }
     unknown = set(raw.keys()) - top_keys
     if unknown:
@@ -222,4 +268,7 @@ def load_config(path: str | Path) -> SuiteConfig:
         profiling=_merge_dataclass(ProfilingConfig, raw.get("profiling")),
         adaptive_precision=_merge_dataclass(AdaptivePrecisionConfig, raw.get("adaptive_precision")),
         region_workload=_merge_dataclass(RegionWorkloadConfig, raw.get("region_workload")),
+        baseline_stability=_merge_dataclass(
+            BaselineStabilityConfig, raw.get("baseline_stability")
+        ),
     )

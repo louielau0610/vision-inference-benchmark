@@ -1,0 +1,457 @@
+"""Publication-grade figures (Figures 16-20) for Experiment G: GPU Telemetry & FP32 Baseline Stability."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from vision_bench.visualization.style import (
+    PALETTE,
+    SERIES_COLORS,
+    SERIES_MARKERS,
+    apply_publication_style,
+    save_figure,
+)
+
+CONDITION_SHORT: dict[str, str] = {
+    "G0_standalone_fp32": "G0: Standalone\nFP32",
+    "G1_amp_fp16_context": "G1: FP16 AMP\nContext",
+    "G1_amp_bf16_context": "G1: BF16 AMP\nContext",
+    "G2_cast_fp16_context": "G2: FP16 Cast\nContext",
+    "G2_cast_bf16_context": "G2: BF16 Cast\nContext",
+    "G3_residency_cast_copy": "G3: Cast Copy\nResident",
+    "G3_residency_inert_tensor": "G3: Inert VRAM\nResident",
+}
+
+TIMING_SHORT: dict[str, str] = {
+    "T1_per_batch_sync": "T1: Per-Batch\nCUDA Sync",
+    "T1_per_batch_sync_empty_cache": "T1 + empty_cache\n(Exp F Legacy)",
+    "T2_whole_pass_cuda_event": "T2: Whole-Pass\nCUDA Event",
+    "T3_sync_wall_clock": "T3: Synced\nWall-Clock",
+    "H2D_end_to_end_T2": "H2D + Compute\nEnd-to-End",
+}
+
+
+def plot_fp32_baseline_contexts(
+    exp_g: dict[str, Any],
+    out_dir: Path,
+    historical_fp32: dict[str, list[float]] | None = None,
+) -> list[Path]:
+    """Figure 16: FP32 Baseline Latency Across Precision Contexts (raw observations + 95% CIs)."""
+    pa = exp_g.get("primary_analysis", {})
+    cond_sums = pa.get("condition_summaries", {})
+    sessions = exp_g.get("primary_sessions", [])
+    if not cond_sums or not sessions:
+        return []
+
+    apply_publication_style()
+    all_trials = [tr for s in sessions for tr in s.get("trials", [])]
+    cond_order = [c for c in CONDITION_SHORT if c in cond_sums] + [
+        c for c in sorted(cond_sums) if c not in CONDITION_SHORT
+    ]
+
+    has_hist = bool(historical_fp32)
+    ncols = 2 if has_hist else 1
+    widths = [1.0, 1.8] if has_hist else [1.0]
+    fig, axes = plt.subplots(
+        1,
+        ncols,
+        figsize=(12.2 if has_hist else 8.4, 4.8),
+        gridspec_kw={"width_ratios": widths},
+        sharey=True,
+        squeeze=False,
+    )
+    rng = np.random.default_rng(42)
+
+    if has_hist and historical_fp32 is not None:
+        ax_h = axes[0, 0]
+        h_keys = list(historical_fp32.keys())
+        for idx, hk in enumerate(h_keys):
+            vals = np.asarray(historical_fp32[hk], dtype=np.float64)
+            jitter = rng.uniform(-0.14, 0.14, size=vals.size)
+            color = PALETTE["orange"] if "amp" in hk.lower() else PALETTE["green"]
+            ax_h.scatter(idx + jitter, vals, alpha=0.55, s=24, color=color, zorder=3)
+            mean_v = float(np.mean(vals))
+            std_v = float(np.std(vals, ddof=1)) if vals.size > 1 else 0.0
+            ax_h.errorbar(
+                [idx],
+                [mean_v],
+                yerr=[1.96 * std_v / max(1.0, np.sqrt(vals.size))],
+                fmt="D",
+                color="#111827",
+                markersize=6,
+                capsize=4,
+                linewidth=1.8,
+                zorder=5,
+            )
+            ax_h.text(idx, mean_v + max(60.0, std_v * 0.4), f"{mean_v:.0f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+        ax_h.set_xticks(range(len(h_keys)))
+        ax_h.set_xticklabels([k.replace("_", "\n") for k in h_keys], fontsize=8.5)
+        ax_h.set_ylabel("Strict FP32 Total Pass Latency (ms, n=250)")
+        ax_h.set_title("Historical Exp F (Fixed Order)\nUncontrolled Device State")
+
+    ax_c = axes[0, 1 if has_hist else 0]
+    for idx, cond in enumerate(cond_order):
+        vals = np.array([float(tr["latency_ms"]) for tr in all_trials if tr.get("condition") == cond], dtype=np.float64)
+        summ = cond_sums[cond]
+        color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+        jitter = rng.uniform(-0.16, 0.16, size=vals.size)
+        ax_c.scatter(idx + jitter, vals, alpha=0.45, s=22, color=color, zorder=3)
+        mean_v = float(summ["mean"])
+        lo = summ.get("ci95_low")
+        hi = summ.get("ci95_high")
+        if lo is not None and hi is not None:
+            yerr = [[max(0.0, mean_v - float(lo))], [max(0.0, float(hi) - mean_v)]]
+            ax_c.errorbar(
+                [idx],
+                [mean_v],
+                yerr=yerr,
+                fmt="o",
+                color="#111827",
+                markersize=6,
+                capsize=4,
+                linewidth=1.8,
+                zorder=5,
+            )
+        else:
+            ax_c.scatter([idx], [mean_v], color="#111827", s=36, zorder=5)
+        ax_c.text(idx, mean_v + max(35.0, float(summ["std"]) * 0.6), f"{mean_v:.1f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+
+    ax_c.set_xticks(range(len(cond_order)))
+    ax_c.set_xticklabels([CONDITION_SHORT.get(c, c) for c in cond_order], fontsize=8.3)
+    if not has_hist:
+        ax_c.set_ylabel("Strict FP32 Total Pass Latency (ms, n=250)")
+    ax_c.set_title(
+        f"Controlled Experiment G ({exp_g.get('primary_model', 'vit_b_16')}, B={exp_g.get('primary_batch_size', 32)})\n"
+        f"Balanced Randomized Blocks ({pa.get('num_sessions', 1)} Sessions, Mean ± 95% Bootstrap CI)"
+    )
+    all_y = [float(tr["latency_ms"]) for tr in all_trials]
+    if has_hist and historical_fp32 is not None:
+        all_y.extend(float(v) for vs in historical_fp32.values() for v in vs)
+    y_top = max(all_y) * 1.18 if all_y else 1.0
+    ax_c.set_ylim(0, y_top)
+
+    fig.suptitle(
+        "Strict FP32 Baseline Latency Across Precision Contexts (TF32 Disabled)",
+        fontsize=12.0,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    return save_figure(fig, out_dir / "fig16_fp32_baseline_contexts")
+
+
+def plot_gpu_telemetry_timeline(
+    exp_g: dict[str, Any],
+    telemetry_bundle: dict[str, Any] | None,
+    out_dir: Path,
+) -> list[Path]:
+    """Figure 17: GPU SM Clock, Power Draw, Temperature, and Trial Latency on an Aligned Time Axis."""
+    if not telemetry_bundle:
+        return []
+    prim_tel = telemetry_bundle.get("primary_sessions", [])
+    prim_sess = exp_g.get("primary_sessions", [])
+    if not prim_tel or not prim_sess:
+        return []
+
+    # Plot session 0 (the representative primary session with dense telemetry)
+    samples = prim_tel[0].get("samples", [])
+    trials = prim_sess[0].get("trials", [])
+    if len(samples) < 3 or not trials:
+        return []
+
+    t0 = float(samples[0]["monotonic_ts"])
+    t_s = np.array([float(s["monotonic_ts"]) - t0 for s in samples], dtype=np.float64)
+    clk = np.array([np.nan if s.get("sm_clock_mhz") is None else float(s["sm_clock_mhz"]) for s in samples])
+    pwr = np.array([np.nan if s.get("power_draw_w") is None else float(s["power_draw_w"]) for s in samples])
+    tmp = np.array([np.nan if s.get("temperature_c") is None else float(s["temperature_c"]) for s in samples])
+
+    if np.all(np.isnan(clk)) and np.all(np.isnan(pwr)) and np.all(np.isnan(tmp)):
+        return []
+
+    apply_publication_style()
+    fig, axes = plt.subplots(4, 1, figsize=(10.5, 8.2), sharex=True)
+
+    # Panel 1: SM Clock
+    axes[0].plot(t_s, clk, color=PALETTE["blue"], linewidth=1.4)
+    axes[0].set_ylabel("SM Clock\n(MHz)")
+    axes[0].set_ylim(bottom=0)
+    axes[0].set_title(
+        f"Aligned GPU Telemetry & Trial Latency Timeline — {prim_sess[0].get('session_id', 'session_0')} "
+        f"({exp_g.get('primary_model', 'vit_b_16')}, B={exp_g.get('primary_batch_size', 32)})"
+    )
+
+    # Panel 2: Power Draw
+    axes[1].plot(t_s, pwr, color=PALETTE["orange"], linewidth=1.4)
+    axes[1].set_ylabel("Power Draw\n(W)")
+    axes[1].set_ylim(bottom=0)
+
+    # Panel 3: Temperature
+    axes[2].plot(t_s, tmp, color=PALETTE["purple"], linewidth=1.4)
+    axes[2].set_ylabel("GPU Temp\n(°C)")
+    axes[2].set_ylim(bottom=0)
+
+    # Panel 4: Trial Latencies colored by condition
+    conds = sorted({str(tr["condition"]) for tr in trials})
+    cmap = {c: SERIES_COLORS[i % len(SERIES_COLORS)] for i, c in enumerate(conds)}
+    for cond in conds:
+        sub = [tr for tr in trials if str(tr["condition"]) == cond]
+        x_mid = [0.5 * (float(tr["start_mono"]) + float(tr["end_mono"])) - t0 for tr in sub]
+        y_ms = [float(tr["latency_ms"]) for tr in sub]
+        axes[3].scatter(
+            x_mid,
+            y_ms,
+            label=CONDITION_SHORT.get(cond, cond).replace("\n", " "),
+            color=cmap[cond],
+            s=28,
+            alpha=0.85,
+        )
+    axes[3].set_ylabel("Pass Latency\n(ms)")
+    axes[3].set_xlabel("Elapsed Session Time (seconds, monotonic-clock aligned)")
+    axes[3].set_ylim(bottom=0)
+    axes[3].legend(loc="upper right", ncol=2, fontsize=7.5)
+
+    # Mark trial block boundaries lightly across all 4 panels
+    block_starts = sorted(
+        {
+            min(float(tr["start_mono"]) - t0 for tr in trials if tr["trial_index"] == ti)
+            for ti in {tr["trial_index"] for tr in trials}
+        }
+    )
+    for b_t in block_starts:
+        for ax in axes:
+            ax.axvline(b_t, color="#9CA3AF", linestyle=":", linewidth=0.7, alpha=0.6)
+
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig17_gpu_telemetry_timeline")
+
+
+def plot_order_and_cross_session(exp_g: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 18: Cross-Session Stability and Execution-Position Drift Analysis."""
+    sessions = exp_g.get("primary_sessions", [])
+    if not sessions:
+        return []
+
+    apply_publication_style()
+    fig, (ax_sess, ax_pos) = plt.subplots(1, 2, figsize=(11.8, 4.6))
+
+    all_trials = [tr for s in sessions for tr in s.get("trials", [])]
+    conds = [c for c in CONDITION_SHORT if any(tr["condition"] == c for tr in all_trials)]
+    sess_ids = [s["session_id"] for s in sessions]
+
+    # Left panel: Per-session means with ±std bars
+    x_s = np.arange(len(sess_ids))
+    width = 0.78 / max(1, len(conds))
+    for i, cond in enumerate(conds):
+        means: list[float] = []
+        stds: list[float] = []
+        for sid in sess_ids:
+            vals = [float(tr["latency_ms"]) for tr in all_trials if tr["session_id"] == sid and tr["condition"] == cond]
+            means.append(float(np.mean(vals)) if vals else 0.0)
+            stds.append(float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0)
+        offset = (i - (len(conds) - 1) / 2.0) * width
+        ax_sess.bar(
+            x_s + offset,
+            means,
+            width=width,
+            yerr=stds,
+            capsize=2.5,
+            label=CONDITION_SHORT.get(cond, cond).replace("\n", " "),
+            color=SERIES_COLORS[i % len(SERIES_COLORS)],
+            edgecolor="#1F2937",
+            linewidth=0.5,
+        )
+    ax_sess.set_xticks(x_s)
+    ax_sess.set_xticklabels(sess_ids)
+    ax_sess.set_ylim(bottom=0)
+    ax_sess.set_ylabel("Mean Pass Latency ± SD (ms)")
+    ax_sess.set_title("Cross-Session Stability (Independent Processes)")
+    ax_sess.legend(loc="lower right", fontsize=7.2, ncol=2)
+
+    # Right panel: Latency vs. execution position within each session
+    for s_idx, sess in enumerate(sessions):
+        tr_list = sorted(sess.get("trials", []), key=lambda r: int(r["execution_position"]))
+        pos = [int(r["execution_position"]) for r in tr_list]
+        lat = [float(r["latency_ms"]) for r in tr_list]
+        ax_pos.plot(
+            pos,
+            lat,
+            marker=SERIES_MARKERS[s_idx % len(SERIES_MARKERS)],
+            color=SERIES_COLORS[s_idx % len(SERIES_COLORS)],
+            linewidth=1.3,
+            markersize=4.5,
+            alpha=0.85,
+            label=sess["session_id"],
+        )
+    oe = exp_g.get("primary_analysis", {}).get("execution_order_effect", {})
+    rho = oe.get("position_spearman_rho")
+    pval = oe.get("position_spearman_p")
+    subtitle = f"Spearman ρ={rho:.3f}, p={pval:.3g}" if rho is not None and pval is not None else "Order trajectory"
+    ax_pos.set_xlabel("Execution Position Within Session")
+    ax_pos.set_ylabel("Pass Latency (ms)")
+    ax_pos.set_ylim(bottom=0)
+    ax_pos.set_title(f"Execution-Order Effect ({subtitle})")
+    ax_pos.legend(loc="best", fontsize=8.0)
+
+    fig.suptitle(
+        f"Cross-Session Reproducibility & Execution-Order Stability ({exp_g.get('primary_model', 'vit_b_16')}, B={exp_g.get('primary_batch_size', 32)})",
+        fontsize=12.0,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig18_order_and_cross_session")
+
+
+def plot_timing_methodology_comparison(exp_g: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 19: CUDA Event (T1, T1+empty_cache, T2) vs. Synchronized Wall-Clock (T3) & H2D E2E."""
+    tm = exp_g.get("timing_methodology")
+    if not tm or not tm.get("method_summaries"):
+        return []
+
+    msums = tm["method_summaries"]
+    trials = tm.get("trials", [])
+    order = [k for k in TIMING_SHORT if k in msums]
+    if len(order) < 2:
+        return []
+
+    apply_publication_style()
+    fig, ax = plt.subplots(figsize=(9.2, 4.7))
+    rng = np.random.default_rng(42)
+
+    means = [float(msums[k]["pass_latency"]["mean"]) for k in order]
+    lo_err = [
+        max(0.0, float(msums[k]["pass_latency"]["mean"]) - float(msums[k]["pass_latency"]["ci95_low"]))
+        if msums[k]["pass_latency"].get("ci95_low") is not None
+        else 0.0
+        for k in order
+    ]
+    hi_err = [
+        max(0.0, float(msums[k]["pass_latency"]["ci95_high"]) - float(msums[k]["pass_latency"]["mean"]))
+        if msums[k]["pass_latency"].get("ci95_high") is not None
+        else 0.0
+        for k in order
+    ]
+
+    x = np.arange(len(order))
+    colors = [SERIES_COLORS[i % len(SERIES_COLORS)] for i in range(len(order))]
+    ax.bar(
+        x,
+        means,
+        width=0.56,
+        yerr=[lo_err, hi_err],
+        capsize=4,
+        color=colors,
+        alpha=0.82,
+        edgecolor="#1F2937",
+        linewidth=0.7,
+        zorder=2,
+    )
+    for i, key in enumerate(order):
+        pts = [float(tr["latency_ms"]) for tr in trials if tr.get("method_label") == key]
+        if pts:
+            jitter = rng.uniform(-0.14, 0.14, size=len(pts))
+            ax.scatter(i + jitter, pts, color="#111827", s=18, alpha=0.65, zorder=4)
+        ax.text(
+            i,
+            means[i] + hi_err[i] + max(means) * 0.02,
+            f"{means[i]:.1f} ms",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            fontweight="bold",
+        )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels([TIMING_SHORT[k] for k in order], fontsize=8.8)
+    ax.set_ylim(0, max(means) * 1.18)
+    ax.set_ylabel("Strict FP32 Total Pass Latency (ms, n=250)")
+    ax.set_title(
+        f"Timing Methodology Comparison: Per-Batch Sync vs. Whole-Pass CUDA Event vs. Wall-Clock\n"
+        f"({exp_g.get('primary_model', 'vit_b_16')}, B={exp_g.get('primary_batch_size', 32)}; Bars: Mean ± 95% Bootstrap CI, Dots: Raw Trials)"
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig19_timing_methodology_comparison")
+
+
+def plot_adaptive_controlled_reeval(exp_g: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 20: Controlled Re-evaluation of Strict FP32 vs. Static BF16 AMP vs. Adaptive BF16 AMP (τ=0.02)."""
+    reeval = exp_g.get("adaptive_reevaluation", {})
+    if not reeval:
+        return []
+
+    models = list(reeval.keys())
+    apply_publication_style()
+    fig, axes = plt.subplots(1, len(models), figsize=(5.8 * len(models), 4.7), squeeze=False)
+
+    for ax, mname in zip(axes[0], models, strict=True):
+        entry = reeval[mname]
+        lp = entry["low_precision"]
+        tau = entry["margin_threshold"]
+        pol_keys = [
+            "strict_fp32",
+            f"static_{lp}",
+            f"adaptive_{lp}_margin_{tau:g}",
+        ]
+        pol_labels = [
+            "Strict FP32\n(TF32=False)",
+            f"Static\n{lp.upper()}",
+            f"Adaptive {lp.upper()}\n(margin τ={tau:g})",
+        ]
+        psums = entry["policy_summaries"]
+        rel250 = entry["reliability_250"]
+        means = [float(psums[k]["mean"]) for k in pol_keys]
+        lo_e = [
+            max(0.0, float(psums[k]["mean"]) - float(psums[k]["ci95_low"]))
+            if psums[k].get("ci95_low") is not None
+            else 0.0
+            for k in pol_keys
+        ]
+        hi_e = [
+            max(0.0, float(psums[k]["ci95_high"]) - float(psums[k]["mean"]))
+            if psums[k].get("ci95_high") is not None
+            else 0.0
+            for k in pol_keys
+        ]
+
+        x = np.arange(3)
+        bar_cols = [PALETTE["gray"], PALETTE["blue"], PALETTE["green"]]
+        ax.bar(
+            x,
+            means,
+            width=0.52,
+            yerr=[lo_e, hi_e],
+            capsize=4,
+            color=bar_cols,
+            edgecolor="#1F2937",
+            linewidth=0.7,
+        )
+        fp32_m = means[0]
+        for i, (pk, mv) in enumerate(zip(pol_keys, means, strict=True)):
+            sp = (fp32_m / mv) if mv > 0 else 1.0
+            rinfo = rel250.get(pk, {})
+            flips = rinfo.get("residual_top1_flips_vs_fp32", 0)
+            fb_pct = float(rinfo.get("fallback_rate", 0.0)) * 100.0
+            note = f"{mv:.1f} ms\n({sp:.2f}×)"
+            if i == 1:
+                note += f"\n{flips} flips/250"
+            elif i == 2:
+                note += f"\nFB {fb_pct:.1f}%, {flips} flips"
+            ax.text(i, mv + hi_e[i] + max(means) * 0.025, note, ha="center", va="bottom", fontsize=8.1, fontweight="bold")
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(pol_labels, fontsize=8.8)
+        ax.set_ylim(0, max(means) * 1.28)
+        ax.set_ylabel("Matched Pass Latency (ms, n=250)")
+        ax.set_title(f"{mname} (B={entry['batch_size']}, {entry['num_sessions']} Sessions)")
+
+    fig.suptitle(
+        "Controlled Re-evaluation of Adaptive Precision Under Verified FP32 Baselines",
+        fontsize=12.0,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    return save_figure(fig, out_dir / "fig20_adaptive_controlled_reeval")

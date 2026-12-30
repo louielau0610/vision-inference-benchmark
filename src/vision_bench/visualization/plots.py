@@ -27,6 +27,13 @@ from vision_bench.visualization.adaptive_plots import (
     plot_threshold_vs_latency,
 )
 from vision_bench.visualization.architecture import generate_architecture_diagram
+from vision_bench.visualization.stability_plots import (
+    plot_adaptive_controlled_reeval,
+    plot_fp32_baseline_contexts,
+    plot_gpu_telemetry_timeline,
+    plot_order_and_cross_session,
+    plot_timing_methodology_comparison,
+)
 from vision_bench.visualization.style import (
     PALETTE,
     SERIES_COLORS,
@@ -819,6 +826,7 @@ def _write_markdown_report(
     provenance_audit: ProvenanceValidationReport | None = None,
     exp_f: dict[str, Any] | None = None,
     exp_f2: dict[str, Any] | None = None,
+    exp_g: dict[str, Any] | None = None,
     unverified_diagnostic: bool = False,
     figures_dir: Path | None = None,
 ) -> Path:
@@ -1072,6 +1080,61 @@ def _write_markdown_report(
             )
         lines.append("")
 
+    if exp_g:
+        lines.extend(["## Experiment G — GPU Telemetry & FP32 Baseline Stability", ""])
+        pa = exp_g.get("primary_analysis", {})
+        ra = pa.get("regression_audit", {})
+        lines.append(
+            f"- **Primary Workload**: `{exp_g.get('primary_model')}` B={exp_g.get('primary_batch_size')} | "
+            f"**Sessions**: {pa.get('num_sessions', '?')} | **Total Trials**: {pa.get('total_trials', '?')} | "
+            f"**Overall Stability Verdict**: `{ra.get('overall_status', 'N/A')}`"
+        )
+        tov = exp_g.get("telemetry_overhead")
+        if tov:
+            lines.append(
+                f"- **Telemetry Overhead (`{tov.get('backend_name')}`, {tov.get('interval_ms')} ms)**: "
+                f"`{tov.get('relative_overhead_pct', 0.0):+.3f}%` "
+                f"(95% CI `[{tov.get('relative_overhead_ci95_low_pct')}, {tov.get('relative_overhead_ci95_high_pct')}]%`, "
+                f"effective `{tov.get('effective_sampling_hz', 0.0):.1f}` Hz)"
+            )
+        lines.append("")
+        lines.append(
+            "| Condition | N | Mean (ms) | Median (ms) | Std (ms) | CV (%) | 95% CI (ms) | Δ vs G0 (%) |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---|---:|")
+        for cond, summ in sorted(pa.get("condition_summaries", {}).items()):
+            pcomp = pa.get("paired_comparisons", {}).get(cond)
+            rel_s = f"{pcomp['pooled_relative_diff_pct']:+.2f}%" if pcomp else "0.00% (ref)"
+            ci_s = (
+                f"[{summ['ci95_low']:.1f}, {summ['ci95_high']:.1f}]"
+                if summ.get("ci95_low") is not None and summ.get("ci95_high") is not None
+                else "N/A"
+            )
+            lines.append(
+                f"| `{cond}` | {summ['n_samples']} | {summ['mean']:.2f} | {summ['median']:.2f} | "
+                f"{summ['std']:.2f} | {summ['cv_pct']:.2f} | {ci_s} | {rel_s} |"
+            )
+        lines.append("")
+
+        reeval = exp_g.get("adaptive_reevaluation", {})
+        if reeval:
+            lines.extend(["### Controlled Adaptive Precision Re-evaluation (250-Image Timing Subset)", ""])
+            lines.append(
+                "| Model | Strict FP32 (ms) | Static BF16 AMP (ms) | Adaptive τ=0.02 (ms) | Static Speedup | Adaptive Speedup | Overhead vs Static (%) |"
+            )
+            lines.append("|---|---:|---:|---:|---:|---:|---:|")
+            for rm, rd in reeval.items():
+                lp = rd["low_precision"]
+                tau = rd["margin_threshold"]
+                ps = rd["policy_summaries"]
+                lines.append(
+                    f"| `{rm}` | {ps['strict_fp32']['mean']:.2f} | {ps[f'static_{lp}']['mean']:.2f} | "
+                    f"{ps[f'adaptive_{lp}_margin_{tau:g}']['mean']:.2f} | "
+                    f"{rd['static_speedup_vs_matched_fp32']:.2f}× | {rd['adaptive_speedup_vs_matched_fp32']:.2f}× | "
+                    f"{rd['adaptive_overhead_vs_static_pct']:+.2f}% |"
+                )
+            lines.append("")
+
     if figures:
         lines.extend(["## Generated Figures", ""])
         for fig_p in sorted(p for p in figures if p.suffix == ".png"):
@@ -1173,6 +1236,7 @@ def generate_all_reports_and_figures(
     exp_e = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_e_profiling", "exp_e_profiling.json")) else None
     exp_f = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
     exp_f2 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
+    exp_g = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_g_baseline_stability", "exp_g_baseline_stability.json")) else None
 
     if unverified_mode:
         if figures_dir is not None:
@@ -1214,6 +1278,44 @@ def generate_all_reports_and_figures(
         generated.extend(plot_adaptive_runtime_overhead(exp_f, out_figs))
     if exp_f2:
         generated.extend(plot_region_workload_scaling(exp_f2, out_figs))
+    if exp_g:
+        tel_p: Path | None = None
+        g_entry = manifest_exps.get("exp_g_baseline_stability")
+        if isinstance(g_entry, dict):
+            for art in g_entry.get("artifacts", []):
+                if isinstance(art, dict) and art.get("role") == "telemetry_samples_json":
+                    cand_tel = in_path / str(art.get("relative_path", ""))
+                    if cand_tel.exists():
+                        tel_p = cand_tel
+                        break
+        if tel_p is None and unverified_mode:
+            cand_tel = in_path / "exp_g_telemetry_samples.json"
+            if cand_tel.exists():
+                tel_p = cand_tel
+        tel_bundle = _load_json_if_exists(tel_p) if tel_p is not None else None
+        hist_fp32: dict[str, list[float]] | None = None
+        hist_f_p = Path("results/full_gpu/exp_f_adaptive_precision.json")
+        if hist_f_p.exists() and exp_g.get("primary_model") == "vit_b_16" and exp_g.get("primary_batch_size") == 32:
+            try:
+                hf = json.loads(hist_f_p.read_text(encoding="utf-8"))
+                cand_hist: dict[str, list[float]] = {}
+                for rec in hf.get("online_systems_benchmark", []):
+                    if (
+                        rec.get("model") == "vit_b_16"
+                        and rec.get("batch_size") == 32
+                        and rec.get("policy_name") == "fp32_only"
+                        and rec.get("raw_trial_total_ms")
+                    ):
+                        cand_hist[str(rec["low_precision"])] = [float(x) for x in rec["raw_trial_total_ms"]]
+                if cand_hist:
+                    hist_fp32 = cand_hist
+            except Exception:
+                hist_fp32 = None
+        generated.extend(plot_fp32_baseline_contexts(exp_g, out_figs, historical_fp32=hist_fp32))
+        generated.extend(plot_gpu_telemetry_timeline(exp_g, tel_bundle, out_figs))
+        generated.extend(plot_order_and_cross_session(exp_g, out_figs))
+        generated.extend(plot_timing_methodology_comparison(exp_g, out_figs))
+        generated.extend(plot_adaptive_controlled_reeval(exp_g, out_figs))
 
     report_path = _write_markdown_report(
         input_dir=in_path,
@@ -1227,6 +1329,7 @@ def generate_all_reports_and_figures(
         provenance_audit=provenance_audit,
         exp_f=exp_f,
         exp_f2=exp_f2,
+        exp_g=exp_g,
         unverified_diagnostic=unverified_mode,
         figures_dir=out_figs,
     )

@@ -75,6 +75,7 @@ def _execute_tracked_experiment(
     dataset: str,
     precision_modes: list[str],
     run_fn: Callable[[], dict[str, Any]],
+    extra_artifacts_fn: Callable[[dict[str, Any], Path, Path], list[tuple[str, Path, Path | None]]] | None = None,
 ) -> dict[str, Any]:
     """Execute one experiment with isolated run_id provenance, non-destructive persistence, and failure safety."""
     prov, run_dir = begin_experiment_run(
@@ -101,12 +102,16 @@ def _execute_tracked_experiment(
             "timestamp_utc": prov.timestamp_utc,
         }
 
+        artifacts: list[tuple[str, Path, Path | None]] = []
+        if extra_artifacts_fn is not None:
+            artifacts.extend(extra_artifacts_fn(payload, output_dir, run_dir))
+
         run_json = run_dir / json_filename
         top_json = output_dir / json_filename
         _write_json(run_json, payload)
         top_json.write_bytes(run_json.read_bytes())
 
-        artifacts: list[tuple[str, Path, Path | None]] = [("raw_json", top_json, run_json)]
+        artifacts.insert(0, ("raw_json", top_json, run_json))
 
         if csv_filename is not None and payload.get("records"):
             run_csv = run_dir / csv_filename
@@ -147,6 +152,9 @@ def run_benchmark_suite(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     device = resolve_device(cfg.device)
+    from vision_bench.metrics.timing import configure_tf32
+
+    configure_tf32(cfg.allow_tf32)
     env_report = collect_environment_info()
 
     # Preserve top-level environment.json only if none exists yet; per-run snapshots live in runs/<run_id>/
@@ -427,6 +435,171 @@ def run_benchmark_suite(
                 pretrained=cfg.pretrained,
                 allow_tf32=cfg.allow_tf32,
             ),
+        )
+
+    if _should_run("exp_g", cfg.baseline_stability.enabled):
+        from vision_bench.benchmarks.exp_g_stability import run_experiment_g
+        from vision_bench.io_utils import write_csv_canonical
+
+        def _write_exp_g_companions(
+            payload: dict[str, Any], out_root: Path, run_dir: Path
+        ) -> list[tuple[str, Path, Path | None]]:
+            extra: list[tuple[str, Path, Path | None]] = []
+
+            # 1. Extract high-frequency telemetry samples into dedicated JSON artifact
+            telemetry_bundle: dict[str, Any] = {
+                "experiment": "exp_g_baseline_stability",
+                "primary_sessions": [],
+                "control_sessions": {},
+            }
+            for sess in payload.get("primary_sessions", []):
+                samples = sess.pop("telemetry_samples", [])
+                telemetry_bundle["primary_sessions"].append(
+                    {
+                        "session_id": sess["session_id"],
+                        "model": sess["model"],
+                        "batch_size": sess["batch_size"],
+                        "telemetry_summary": sess.get("telemetry_summary"),
+                        "samples": samples,
+                    }
+                )
+            for cm, slist in payload.get("control_sessions", {}).items():
+                telemetry_bundle["control_sessions"][cm] = []
+                for sess in slist:
+                    samples = sess.pop("telemetry_samples", [])
+                    telemetry_bundle["control_sessions"][cm].append(
+                        {
+                            "session_id": sess["session_id"],
+                            "telemetry_summary": sess.get("telemetry_summary"),
+                            "samples": samples,
+                        }
+                    )
+
+            for role, fname, obj in [
+                ("telemetry_samples_json", "exp_g_telemetry_samples.json", telemetry_bundle),
+                (
+                    "regression_checks_json",
+                    "exp_g_regression_checks.json",
+                    {
+                        "primary": payload.get("primary_analysis", {}).get("regression_audit"),
+                        "controls": {
+                            cm: ca.get("regression_audit")
+                            for cm, ca in payload.get("control_analyses", {}).items()
+                        },
+                    },
+                ),
+            ]:
+                rp = run_dir / fname
+                tp = out_root / fname
+                _write_json(rp, obj)
+                tp.write_bytes(rp.read_bytes())
+                extra.append((role, tp, rp))
+
+            if payload.get("operator_profiling") is not None:
+                rp = run_dir / "exp_g_profiler_summary.json"
+                tp = out_root / "exp_g_profiler_summary.json"
+                _write_json(rp, payload["operator_profiling"])
+                tp.write_bytes(rp.read_bytes())
+                extra.append(("profiler_summary_json", tp, rp))
+
+            # 2. Trial-level and per-batch CSVs
+            trial_rows: list[dict[str, Any]] = []
+            batch_rows: list[dict[str, Any]] = []
+            all_sess = list(payload.get("primary_sessions", []))
+            for slist in payload.get("control_sessions", {}).values():
+                all_sess.extend(slist)
+            for sess in all_sess:
+                for tr in sess.get("trials", []):
+                    tel = tr.get("telemetry") or {}
+                    trial_rows.append(
+                        {
+                            "session_id": tr.get("session_id"),
+                            "pid": tr.get("pid"),
+                            "model": tr.get("model"),
+                            "batch_size": tr.get("batch_size"),
+                            "condition": tr.get("condition"),
+                            "trial_index": tr.get("trial_index"),
+                            "execution_position": tr.get("execution_position"),
+                            "elapsed_s": tr.get("elapsed_s"),
+                            "timing_mode": tr.get("timing_mode"),
+                            "latency_ms": tr.get("latency_ms"),
+                            "t2_whole_pass_cuda_event_ms": tr.get("t2_whole_pass_cuda_event_ms"),
+                            "t3_sync_wall_clock_ms": tr.get("t3_sync_wall_clock_ms"),
+                            "tail_batch_ms": tr.get("tail_batch_ms"),
+                            "throughput_ips": tr.get("throughput_ips"),
+                            "peak_memory_mb": tr.get("peak_memory_mb"),
+                            "peak_reserved_mb": tr.get("peak_reserved_mb"),
+                            "sm_clock_mhz_mean": tel.get("sm_clock_mhz_mean"),
+                            "temperature_c_mean": tel.get("temperature_c_mean"),
+                            "power_draw_w_mean": tel.get("power_draw_w_mean"),
+                            "gpu_utilization_pct_mean": tel.get("gpu_utilization_pct_mean"),
+                            "telemetry_num_samples": tel.get("num_samples"),
+                        }
+                    )
+                    for b_idx, (b_sz, b_ms) in enumerate(
+                        zip(tr.get("batch_sizes", []), tr.get("per_batch_ms", []), strict=False)
+                    ):
+                        batch_rows.append(
+                            {
+                                "session_id": tr.get("session_id"),
+                                "model": tr.get("model"),
+                                "batch_size_nominal": tr.get("batch_size"),
+                                "condition": tr.get("condition"),
+                                "trial_index": tr.get("trial_index"),
+                                "batch_index": b_idx,
+                                "actual_batch_size": b_sz,
+                                "batch_latency_ms": b_ms,
+                            }
+                        )
+
+            if trial_rows:
+                rp = run_dir / "exp_g_trial_measurements.csv"
+                tp = out_root / "exp_g_trial_measurements.csv"
+                write_csv_canonical(rp, trial_rows)
+                tp.write_bytes(rp.read_bytes())
+                extra.append(("trial_measurements_csv", tp, rp))
+            if batch_rows:
+                rp = run_dir / "exp_g_per_batch_measurements.csv"
+                tp = out_root / "exp_g_per_batch_measurements.csv"
+                write_csv_canonical(rp, batch_rows)
+                tp.write_bytes(rp.read_bytes())
+                extra.append(("per_batch_measurements_csv", tp, rp))
+            return extra
+
+        logger.info("=== Running Experiment G: GPU Telemetry & FP32 Baseline Stability ===")
+        _execute_tracked_experiment(
+            output_dir=output_dir,
+            suite_name=cfg.name,
+            experiment_name="exp_g_baseline_stability",
+            json_filename="exp_g_baseline_stability.json",
+            csv_filename="exp_g_baseline_stability.csv",
+            device_str=str(device),
+            seed=cfg.seed,
+            env=env_report,
+            resolved_config={
+                "suite": _suite_meta(include_randomize=True),
+                "baseline_stability": asdict(cfg.baseline_stability),
+            },
+            measurement_protocol={
+                "mode": cfg.baseline_stability.mode,
+                "num_sessions": cfg.baseline_stability.num_sessions,
+                "trials_per_session": cfg.baseline_stability.trials_per_session,
+                "warmup_passes": cfg.baseline_stability.warmup_passes,
+                "telemetry_enabled": cfg.baseline_stability.telemetry_enabled,
+                "telemetry_interval_ms": cfg.baseline_stability.telemetry_interval_ms,
+                "primary_batch_size": cfg.baseline_stability.primary_batch_size,
+            },
+            models=[cfg.baseline_stability.primary_model, *cfg.baseline_stability.control_models],
+            dataset=cfg.baseline_stability.dataset,
+            precision_modes=["fp32", "fp16_amp", "bf16_amp", "fp16_cast", "bf16_cast"],
+            run_fn=lambda: run_experiment_g(
+                cfg=cfg.baseline_stability,
+                device=device,
+                data_dir=data_dir,
+                seed=cfg.seed,
+                pretrained=cfg.pretrained,
+            ),
+            extra_artifacts_fn=_write_exp_g_companions,
         )
 
     logger.info("Benchmark suite completed. Results written to %s", output_dir)
