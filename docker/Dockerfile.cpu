@@ -1,0 +1,60 @@
+# Multi-stage CPU Dockerfiles for vision-inference-benchmark
+# Targets:
+#   - audit    : Lightweight stdlib-only provenance auditor (no PyTorch; ~160 MB)
+#   - cpu-full : Full CPU PyTorch + ONNX Runtime + dev test environment
+
+FROM python:3.12.9-slim-bookworm AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    LC_ALL=C.UTF-8 \
+    LANG=C.UTF-8 \
+    MPLBACKEND=Agg
+
+RUN groupadd --gid 10001 benchuser \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash benchuser
+
+WORKDIR /workspace
+
+# Copy only metadata & source needed to install the package cleanly
+COPY pyproject.toml README.md LICENSE ./
+COPY src ./src
+COPY configs ./configs
+COPY scripts ./scripts
+COPY tests ./tests
+
+RUN chown -R benchuser:benchuser /workspace
+
+# ---------------------------------------------------------------------------
+# Stage 1: Lightweight stdlib-only provenance & cross-platform integrity audit
+# ---------------------------------------------------------------------------
+FROM base AS audit
+
+RUN python -m pip install --no-deps . \
+    && python -m pip install "pytest>=8.0,<9.3"
+
+USER benchuser
+
+ENTRYPOINT ["vision-bench"]
+CMD ["provenance", "--input", "/workspace/results/full_gpu"]
+
+# ---------------------------------------------------------------------------
+# Stage 2: Full CPU PyTorch + ONNX Runtime + unit/integration test runtime
+# ---------------------------------------------------------------------------
+FROM base AS cpu-full
+
+RUN python -m pip install --index-url https://download.pytorch.org/whl/cpu \
+        "torch>=2.5,<2.15" "torchvision>=0.20,<0.30" \
+    && python -m pip install -e ".[dev,onnx]" \
+    && mkdir -p /workspace/cache /workspace/data /tmp/matplotlib \
+    && chown -R benchuser:benchuser /workspace /tmp/matplotlib
+
+ENV MPLCONFIGDIR=/tmp/matplotlib \
+    TORCH_HOME=/workspace/cache/torch
+
+USER benchuser
+
+ENTRYPOINT ["vision-bench"]
+CMD ["doctor"]

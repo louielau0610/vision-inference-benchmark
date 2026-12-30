@@ -797,5 +797,96 @@ def run_benchmark_suite(
             extra_artifacts_fn=_write_exp_g_companions,
         )
 
+    if _should_run("exp_h", cfg.linux_compile.enabled):
+        from vision_bench.benchmarks.exp_h_linux_compile import run_experiment_h
+        from vision_bench.io_utils import write_csv_canonical
+
+        def _write_exp_h_companions(
+            payload: dict[str, Any], out_root: Path, run_dir: Path
+        ) -> list[tuple[str, Path, Path | None]]:
+            extra: list[tuple[str, Path, Path | None]] = []
+            tel_sessions = payload.pop("telemetry_sessions", [])
+            tel_bundle = {
+                "experiment": "exp_h_linux_compile",
+                "in_container": payload.get("in_container"),
+                "container_runtime": payload.get("container_runtime"),
+                "triton_version": payload.get("triton_version"),
+                "sessions": tel_sessions,
+            }
+            rp_tel = run_dir / "exp_h_telemetry_samples.json"
+            tp_tel = out_root / "exp_h_telemetry_samples.json"
+            _write_json(rp_tel, tel_bundle)
+            tp_tel.write_bytes(rp_tel.read_bytes())
+            extra.append(("telemetry_samples_json", tp_tel, rp_tel))
+
+            trial_rows: list[dict[str, Any]] = []
+            for blk in payload.get("blocks", []):
+                for tr in blk.get("trials", []):
+                    tel = tr.get("telemetry") or {}
+                    trial_rows.append(
+                        {
+                            "block_key": tr.get("block_key"),
+                            "model": tr.get("model"),
+                            "batch_size": tr.get("batch_size"),
+                            "mode": tr.get("mode"),
+                            "trial_index": tr.get("trial_index"),
+                            "execution_position": tr.get("execution_position"),
+                            "elapsed_s": tr.get("elapsed_s"),
+                            "latency_ms": tr.get("latency_ms"),
+                            "t2_whole_pass_cuda_event_ms": tr.get("t2_whole_pass_cuda_event_ms"),
+                            "t3_sync_wall_clock_ms": tr.get("t3_sync_wall_clock_ms"),
+                            "host_overhead_t3_minus_t2_ms": tr.get("host_overhead_t3_minus_t2_ms"),
+                            "throughput_ips": tr.get("throughput_ips"),
+                            "peak_memory_mb": tr.get("peak_memory_mb"),
+                            "peak_reserved_mb": tr.get("peak_reserved_mb"),
+                            "sm_clock_mhz_mean": tel.get("sm_clock_mhz_mean"),
+                            "temperature_c_mean": tel.get("temperature_c_mean"),
+                            "power_draw_w_mean": tel.get("power_draw_w_mean"),
+                            "telemetry_num_samples": tel.get("num_samples"),
+                        }
+                    )
+            if trial_rows:
+                rp_tr = run_dir / "exp_h_trial_measurements.csv"
+                tp_tr = out_root / "exp_h_trial_measurements.csv"
+                write_csv_canonical(rp_tr, trial_rows)
+                tp_tr.write_bytes(rp_tr.read_bytes())
+                extra.append(("trial_measurements_csv", tp_tr, rp_tr))
+            return extra
+
+        logger.info("=== Running Experiment H: Linux Container & Native Triton torch.compile ===")
+        _execute_tracked_experiment(
+            output_dir=output_dir,
+            suite_name=cfg.name,
+            experiment_name="exp_h_linux_compile",
+            json_filename="exp_h_linux_compile.json",
+            csv_filename="exp_h_linux_compile.csv",
+            device_str=str(device),
+            seed=cfg.seed,
+            env=env_report,
+            resolved_config={
+                "suite": _suite_meta(include_randomize=True),
+                "linux_compile": asdict(cfg.linux_compile),
+            },
+            measurement_protocol={
+                "batch_sizes": list(cfg.linux_compile.batch_sizes),
+                "modes": list(cfg.linux_compile.modes),
+                "warmup_passes": cfg.linux_compile.warmup_passes,
+                "num_trials": cfg.linux_compile.num_trials,
+                "telemetry_enabled": cfg.linux_compile.telemetry_enabled,
+                "telemetry_interval_ms": cfg.linux_compile.telemetry_interval_ms,
+            },
+            models=list(cfg.linux_compile.models),
+            dataset=cfg.linux_compile.dataset,
+            precision_modes=list(cfg.linux_compile.modes),
+            run_fn=lambda: run_experiment_h(
+                cfg=cfg.linux_compile,
+                device=device,
+                data_dir=data_dir,
+                seed=cfg.seed,
+                pretrained=cfg.pretrained,
+            ),
+            extra_artifacts_fn=_write_exp_h_companions,
+        )
+
     logger.info("Benchmark suite completed. Results written to %s", output_dir)
     return output_dir

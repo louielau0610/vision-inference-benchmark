@@ -41,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--only",
         default=None,
-        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2", "exp_g", "exp_g6"],
+        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2", "exp_g", "exp_g6", "exp_h"],
         help="Run only a single experiment section from the config.",
     )
     p_run.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")

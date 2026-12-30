@@ -63,6 +63,9 @@ class EnvironmentReport:
     tensorrt_version: str | None = None
     torch_compile_supported: bool = False
     torch_compile_note: str = ""
+    triton_version: str | None = None
+    in_container: bool = False
+    container_runtime: str | None = None
     open_clip_version: str | None = None
     git_commit: str | None = None
     git_dirty: bool | None = None
@@ -152,22 +155,40 @@ def _detect_ort_providers() -> list[str]:
         return []
 
 
+def _detect_container_runtime() -> tuple[bool, str | None]:
+    """Detect whether execution is occurring inside a Docker/OCI Linux container."""
+    if Path("/.dockerenv").exists():
+        return True, "docker"
+    if Path("/run/.containerenv").exists():
+        return True, "podman"
+    try:
+        cgroup = Path("/proc/1/cgroup").read_text(encoding="utf-8", errors="ignore").lower()
+        for token in ("docker", "containerd", "kubepods", "podman"):
+            if token in cgroup:
+                return True, token
+    except Exception:
+        pass
+    if os.environ.get("VISION_BENCH_IN_CONTAINER") == "1":
+        return True, "env_declared"
+    return False, None
+
+
 def _check_torch_compile_support() -> tuple[bool, str]:
     """Check whether torch.compile is available and note backend limitations."""
     if not hasattr(torch, "compile"):
         return False, "torch.compile not present in this PyTorch build"
+    triton_ver = _safe_version("triton")
     if sys.platform == "win32":
-        # Inductor on Windows requires MSVC/cl or Triton; eager/aot_eager works,
-        # while inductor may require specific compiler toolchain.
-        has_triton = _safe_version("triton") is not None
-        if has_triton:
-            return True, "torch.compile available (triton detected on Windows)"
+        if triton_ver is not None:
+            return True, f"torch.compile available (triton {triton_ver} detected on Windows)"
         return (
             True,
             "torch.compile available; inductor may require triton/C++ compiler on Windows "
             "(will probe at runtime and record actual backend or skip cleanly)",
         )
-    return True, "torch.compile available"
+    if triton_ver is not None:
+        return True, f"torch.compile available (native Linux Triton {triton_ver})"
+    return True, "torch.compile available (triton not installed; CPU/fallback compiler)"
 
 
 def _detect_git_info(cwd: Path | None = None) -> tuple[str | None, bool | None, str | None, str]:
@@ -190,6 +211,14 @@ def _detect_git_info(cwd: Path | None = None) -> tuple[str | None, bool | None, 
             continue
 
     if repo_dir is None:
+        env_sha = os.environ.get("VISION_BENCH_GIT_COMMIT", "").strip()
+        if env_sha:
+            raw_dirty = os.environ.get("VISION_BENCH_GIT_DIRTY", "").strip().lower()
+            env_dirty: bool | None = (
+                True if raw_dirty in {"1", "true", "yes"} else (False if raw_dirty in {"0", "false", "no"} else None)
+            )
+            env_branch = os.environ.get("VISION_BENCH_GIT_BRANCH", "").strip() or None
+            return env_sha, env_dirty, env_branch, "env_injected_container"
         return None, None, None, "not_a_git_repo"
 
     branch: str | None = None
@@ -257,6 +286,8 @@ def collect_environment_info(work_dir: Path | None = None) -> EnvironmentReport:
             )
 
     compile_ok, compile_note = _check_torch_compile_support()
+    triton_ver = _safe_version("triton")
+    in_container, container_runtime = _detect_container_runtime()
     git_commit, git_dirty, git_branch, git_status_note = _detect_git_info(work_dir)
 
     tf32_matmul = bool(torch.backends.cuda.matmul.allow_tf32) if cuda_available else False
@@ -290,6 +321,9 @@ def collect_environment_info(work_dir: Path | None = None) -> EnvironmentReport:
         tensorrt_version=_safe_version("tensorrt"),
         torch_compile_supported=compile_ok,
         torch_compile_note=compile_note,
+        triton_version=triton_ver,
+        in_container=in_container,
+        container_runtime=container_runtime,
         open_clip_version=_safe_version("open_clip"),
         git_commit=git_commit,
         git_dirty=git_dirty,
@@ -338,6 +372,8 @@ def format_doctor_report(report: EnvironmentReport) -> str:
             f"ORT Providers   : {', '.join(report.onnxruntime_providers) if report.onnxruntime_providers else 'none'}",
             f"TensorRT        : {report.tensorrt_version or 'NOT INSTALLED'}",
             f"torch.compile   : {report.torch_compile_supported} ({report.torch_compile_note})",
+            f"Triton          : {report.triton_version or 'NOT INSTALLED'}",
+            f"Container       : {report.in_container} ({report.container_runtime or 'host'})",
             f"open_clip       : {report.open_clip_version or 'NOT INSTALLED'}",
         ]
     )
