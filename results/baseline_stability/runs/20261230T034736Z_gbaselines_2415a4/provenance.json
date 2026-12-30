@@ -1,0 +1,190 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261230T034736Z_gbaselines_2415a4",
+  "experiment_name": "exp_g_baseline_stability",
+  "suite_name": "baseline_stability",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-30T03:47:36.310278+00:00",
+  "completed_utc": "2026-12-30T04:12:09.214100+00:00",
+  "git_commit": "8b5c52caca739746316bf3ec3e742d3f9b2c94e1",
+  "git_dirty": false,
+  "git_status_note": "clean",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "vit_b_16",
+    "resnet50"
+  ],
+  "weights_versions": {},
+  "dataset": "imagenette",
+  "dataset_fingerprint": "b5c2a9a9694fba17",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp32",
+    "fp16_amp",
+    "bf16_amp",
+    "fp16_cast",
+    "bf16_cast"
+  ],
+  "measurement_protocol": {
+    "mode": "main",
+    "num_sessions": 3,
+    "trials_per_session": 10,
+    "warmup_passes": 2,
+    "telemetry_enabled": true,
+    "telemetry_interval_ms": 100.0,
+    "primary_batch_size": 32
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "baseline_stability",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false,
+      "data_dir": "data",
+      "output_dir": "results/baseline_stability",
+      "randomize_order": true
+    },
+    "baseline_stability": {
+      "enabled": true,
+      "mode": "main",
+      "primary_model": "vit_b_16",
+      "control_models": [
+        "resnet50"
+      ],
+      "primary_batch_size": 32,
+      "extended_batch_sizes": [
+        8,
+        16,
+        64
+      ],
+      "dataset": "imagenette",
+      "max_samples": 3925,
+      "calibration_fraction": 0.3,
+      "timing_max_samples": 250,
+      "num_sessions": 3,
+      "trials_per_session": 10,
+      "warmup_passes": 2,
+      "extended_trials": 5,
+      "history_trials": 5,
+      "process_isolation_trials": 5,
+      "telemetry_enabled": true,
+      "telemetry_backend": "auto",
+      "telemetry_interval_ms": 100.0,
+      "telemetry_overhead_pairs": 10,
+      "run_workload_history": true,
+      "run_process_isolation": true,
+      "run_timing_comparison": true,
+      "run_operator_profiling": true,
+      "run_adaptive_reevaluation": true,
+      "adaptive_low_precision": "bf16_amp",
+      "adaptive_margin_threshold": 0.02,
+      "fp32_drift_warn_pct": 5.0,
+      "fp32_drift_fail_pct": 10.0,
+      "max_trial_cv_warn_pct": 5.0,
+      "max_trial_cv_fail_pct": 15.0,
+      "max_cross_session_spread_warn_pct": 5.0,
+      "max_cross_session_spread_fail_pct": 12.0,
+      "min_telemetry_coverage_warn": 0.9,
+      "min_telemetry_coverage_fail": 0.7,
+      "max_clock_drop_warn_pct": 10.0,
+      "max_clock_drop_fail_pct": 20.0,
+      "min_trials_per_condition": 10
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261230T034736Z_gbaselines_2415a4/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1403,
+      "sha256": "5b60ce2586189e5c004ad45405a0a0936e3c85150a9b3397b17aab5c3f3539fc"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261230T034736Z_gbaselines_2415a4/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 1583,
+      "sha256": "35448c9e77ead263ad7d21a4064ceb1e10b0a988af0a5aaf77d5f801ec72eb23"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_g_baseline_stability.json",
+      "run_relative_path": "exp_g_baseline_stability.json",
+      "size_bytes": 2770449,
+      "sha256": "07d831761b1c0073c3cca7e139ff52b0112bc73ea17015a3cde9f51b64c26b31"
+    },
+    {
+      "role": "telemetry_samples_json",
+      "relative_path": "exp_g_telemetry_samples.json",
+      "run_relative_path": "exp_g_telemetry_samples.json",
+      "size_bytes": 6325955,
+      "sha256": "b0067e9c55521357d333a5c92d67520ac540622c9f1fafea0ca7745c859c29ef"
+    },
+    {
+      "role": "regression_checks_json",
+      "relative_path": "exp_g_regression_checks.json",
+      "run_relative_path": "exp_g_regression_checks.json",
+      "size_bytes": 11621,
+      "sha256": "b1265273f3f287f0f8d8a88acedc13a42954eb790e1f317d3bf20857d28d0b7a"
+    },
+    {
+      "role": "profiler_summary_json",
+      "relative_path": "exp_g_profiler_summary.json",
+      "run_relative_path": "exp_g_profiler_summary.json",
+      "size_bytes": 21718,
+      "sha256": "6a4bd62835d6313d6d5f520b373945faf3bbd770126d97ae595ce1eca6894921"
+    },
+    {
+      "role": "trial_measurements_csv",
+      "relative_path": "exp_g_trial_measurements.csv",
+      "run_relative_path": "exp_g_trial_measurements.csv",
+      "size_bytes": 92848,
+      "sha256": "46ac4cfc7889f6c7c9faae6bb21006268ac5a3ecc7d74c6f0ef104cec02202b5"
+    },
+    {
+      "role": "per_batch_measurements_csv",
+      "relative_path": "exp_g_per_batch_measurements.csv",
+      "run_relative_path": "exp_g_per_batch_measurements.csv",
+      "size_bytes": 204654,
+      "sha256": "a8415ad959ba5777cc45a1464d1042e30a9865bb12557646eb48fb623f12d858"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_g_baseline_stability.csv",
+      "run_relative_path": "exp_g_baseline_stability.csv",
+      "size_bytes": 3014,
+      "sha256": "1f11a27e3f61ab33f37cf5e4b90a034a5347c1799bb4d213ac714fe65b4f6c4c"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}

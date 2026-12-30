@@ -1,0 +1,99 @@
+{
+  "schema_version": "2.0",
+  "updated_utc": "2026-12-30T04:12:09.262673+00:00",
+  "experiments": {
+    "exp_g_baseline_stability": {
+      "run_id": "20261230T034736Z_gbaselines_2415a4",
+      "status": "completed",
+      "provenance_origin": "native",
+      "timestamp_utc": "2026-12-30T03:47:36.310278+00:00",
+      "completed_utc": "2026-12-30T04:12:09.214100+00:00",
+      "git_commit": "8b5c52caca739746316bf3ec3e742d3f9b2c94e1",
+      "git_dirty": false,
+      "device": "cuda",
+      "seed": 42,
+      "models": [
+        "vit_b_16",
+        "resnet50"
+      ],
+      "dataset": "imagenette",
+      "provenance_path": "runs/20261230T034736Z_gbaselines_2415a4/provenance.json",
+      "primary_artifact": "exp_g_baseline_stability.json",
+      "artifacts": [
+        {
+          "role": "environment",
+          "relative_path": "runs/20261230T034736Z_gbaselines_2415a4/environment.json",
+          "run_relative_path": "environment.json",
+          "size_bytes": 1403,
+          "sha256": "5b60ce2586189e5c004ad45405a0a0936e3c85150a9b3397b17aab5c3f3539fc"
+        },
+        {
+          "role": "config_resolved",
+          "relative_path": "runs/20261230T034736Z_gbaselines_2415a4/config_resolved.json",
+          "run_relative_path": "config_resolved.json",
+          "size_bytes": 1583,
+          "sha256": "35448c9e77ead263ad7d21a4064ceb1e10b0a988af0a5aaf77d5f801ec72eb23"
+        },
+        {
+          "role": "raw_json",
+          "relative_path": "exp_g_baseline_stability.json",
+          "run_relative_path": "exp_g_baseline_stability.json",
+          "size_bytes": 2770449,
+          "sha256": "07d831761b1c0073c3cca7e139ff52b0112bc73ea17015a3cde9f51b64c26b31"
+        },
+        {
+          "role": "telemetry_samples_json",
+          "relative_path": "exp_g_telemetry_samples.json",
+          "run_relative_path": "exp_g_telemetry_samples.json",
+          "size_bytes": 6325955,
+          "sha256": "b0067e9c55521357d333a5c92d67520ac540622c9f1fafea0ca7745c859c29ef"
+        },
+        {
+          "role": "regression_checks_json",
+          "relative_path": "exp_g_regression_checks.json",
+          "run_relative_path": "exp_g_regression_checks.json",
+          "size_bytes": 11621,
+          "sha256": "b1265273f3f287f0f8d8a88acedc13a42954eb790e1f317d3bf20857d28d0b7a"
+        },
+        {
+          "role": "profiler_summary_json",
+          "relative_path": "exp_g_profiler_summary.json",
+          "run_relative_path": "exp_g_profiler_summary.json",
+          "size_bytes": 21718,
+          "sha256": "6a4bd62835d6313d6d5f520b373945faf3bbd770126d97ae595ce1eca6894921"
+        },
+        {
+          "role": "trial_measurements_csv",
+          "relative_path": "exp_g_trial_measurements.csv",
+          "run_relative_path": "exp_g_trial_measurements.csv",
+          "size_bytes": 92848,
+          "sha256": "46ac4cfc7889f6c7c9faae6bb21006268ac5a3ecc7d74c6f0ef104cec02202b5"
+        },
+        {
+          "role": "per_batch_measurements_csv",
+          "relative_path": "exp_g_per_batch_measurements.csv",
+          "run_relative_path": "exp_g_per_batch_measurements.csv",
+          "size_bytes": 204654,
+          "sha256": "a8415ad959ba5777cc45a1464d1042e30a9865bb12557646eb48fb623f12d858"
+        },
+        {
+          "role": "summary_csv",
+          "relative_path": "exp_g_baseline_stability.csv",
+          "run_relative_path": "exp_g_baseline_stability.csv",
+          "size_bytes": 3014,
+          "sha256": "1f11a27e3f61ab33f37cf5e4b90a034a5347c1799bb4d213ac714fe65b4f6c4c"
+        }
+      ]
+    }
+  },
+  "run_history": [
+    {
+      "run_id": "20261230T034736Z_gbaselines_2415a4",
+      "experiment_name": "exp_g_baseline_stability",
+      "status": "completed",
+      "timestamp_utc": "2026-12-30T03:47:36.310278+00:00",
+      "provenance_path": "runs/20261230T034736Z_gbaselines_2415a4/provenance.json",
+      "completed_utc": "2026-12-30T04:12:09.214100+00:00"
+    }
+  ]
+}

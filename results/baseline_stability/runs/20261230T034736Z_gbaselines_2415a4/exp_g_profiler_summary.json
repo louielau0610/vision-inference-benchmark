@@ -1,0 +1,630 @@
+{
+  "disclaimer": "Profiler runs were executed separately from timed trials; profiler-instrumented timings are diagnostic only and are excluded from official speedup estimates.",
+  "device": "cuda",
+  "fp32_identical_attention_backend": true,
+  "fp32_top10_operator_jaccard": {
+    "G0_vs_G1_amp_bf16_context": 1.0,
+    "G0_vs_G2_cast_bf16_context": 1.0
+  },
+  "profiles": {
+    "G0_standalone_fp32": {
+      "policy_mode": "fp32_only",
+      "batch_shape": [
+        32,
+        3,
+        224,
+        224
+      ],
+      "total_self_cuda_ms": 389.6,
+      "total_self_cpu_ms": 197.447,
+      "total_op_calls": 1798,
+      "category_time_ms": {
+        "attention_sdpa": 49.188,
+        "cast_copy": 0.503,
+        "gemm_matmul": 304.142,
+        "layernorm": 6.541,
+        "other": 29.227
+      },
+      "category_calls": {
+        "attention_sdpa": 60,
+        "cast_copy": 3,
+        "gemm_matmul": 148,
+        "layernorm": 75,
+        "other": 1512
+      },
+      "attention_sdpa_ops": [
+        "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+        "aten::_efficient_attention_forward",
+        "aten::_native_multi_head_attention",
+        "aten::_scaled_dot_product_efficient_attention",
+        "aten::scaled_dot_product_attention"
+      ],
+      "top_operators": [
+        {
+          "name": "aten::addmm",
+          "category": "gemm_matmul",
+          "count": 49,
+          "self_cuda_time_ms": 152.0997,
+          "self_cpu_time_ms": 1.066,
+          "self_cuda_memory_mb": 2003.372
+        },
+        {
+          "name": "ampere_sgemm_128x64_tn",
+          "category": "gemm_matmul",
+          "count": 48,
+          "self_cuda_time_ms": 152.0152,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::_efficient_attention_forward",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 24.5942,
+          "self_cpu_time_ms": 0.2463,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 24.5942,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::gelu",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5758,
+          "self_cpu_time_ms": 0.1341,
+          "self_cuda_memory_mb": 888.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_18GeluCUDAKernelImplERNS_18TensorIteratorBaseENS0_8GeluTypeEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5758,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::add",
+          "category": "other",
+          "count": 25,
+          "self_cuda_time_ms": 5.4651,
+          "self_cpu_time_ms": 0.278,
+          "self_cuda_memory_mb": 461.719
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_15CUDAFunctor_addIfEESt5arrayIPcLy3EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 24,
+          "self_cuda_time_ms": 5.3252,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::native_layer_norm",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.2704,
+          "self_cpu_time_ms": 1.0882,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native53_GLOBAL__N__e58679f9_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb0EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.2704,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.4004,
+          "self_cpu_time_ms": 0.3625,
+          "self_cuda_memory_mb": 18.375
+        },
+        {
+          "name": "_5x_cudnn_ampere_scudnn_128x64_relu_xregs_large_nn_v1",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.3988,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cat",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 0.2703,
+          "self_cpu_time_ms": 0.0498,
+          "self_cuda_memory_mb": 18.469
+        },
+        {
+          "name": "_ZN2at6native40_GLOBAL__N__27eda9f4_8_Shape_cu_85d9f36c19CatArrayBatchedCopyINS1_10OpaqueTypeILj4EEEjLi3ELi64ELi64EEEvPT_NS1_25CatArrInputTensorMetadataIS5_T0_XT2_EXT3_EEENS1_16TensorSizeStrideIS8_Lj4EEEiS8_",
+          "category": "cast_copy",
+          "count": 1,
+          "self_cuda_time_ms": 0.2703,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_15CUDAFunctor_addIfEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+          "category": "cast_copy",
+          "count": 2,
+          "self_cuda_time_ms": 0.2326,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        }
+      ]
+    },
+    "G1_amp_bf16_context": {
+      "policy_mode": "fp32_only",
+      "batch_shape": [
+        32,
+        3,
+        224,
+        224
+      ],
+      "total_self_cuda_ms": 426.356,
+      "total_self_cpu_ms": 213.094,
+      "total_op_calls": 1800,
+      "category_time_ms": {
+        "attention_sdpa": 53.363,
+        "cast_copy": 0.615,
+        "gemm_matmul": 335.603,
+        "layernorm": 6.854,
+        "other": 29.92
+      },
+      "category_calls": {
+        "attention_sdpa": 60,
+        "cast_copy": 3,
+        "gemm_matmul": 148,
+        "layernorm": 75,
+        "other": 1514
+      },
+      "attention_sdpa_ops": [
+        "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+        "aten::_efficient_attention_forward",
+        "aten::_native_multi_head_attention",
+        "aten::_scaled_dot_product_efficient_attention",
+        "aten::scaled_dot_product_attention"
+      ],
+      "top_operators": [
+        {
+          "name": "aten::addmm",
+          "category": "gemm_matmul",
+          "count": 49,
+          "self_cuda_time_ms": 167.8288,
+          "self_cpu_time_ms": 0.8336,
+          "self_cuda_memory_mb": 2003.372
+        },
+        {
+          "name": "ampere_sgemm_128x64_tn",
+          "category": "gemm_matmul",
+          "count": 48,
+          "self_cuda_time_ms": 167.7449,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::_efficient_attention_forward",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 26.6816,
+          "self_cpu_time_ms": 0.1811,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 26.6816,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::gelu",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5546,
+          "self_cpu_time_ms": 0.1113,
+          "self_cuda_memory_mb": 888.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_18GeluCUDAKernelImplERNS_18TensorIteratorBaseENS0_8GeluTypeEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5546,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::add",
+          "category": "other",
+          "count": 25,
+          "self_cuda_time_ms": 5.4955,
+          "self_cpu_time_ms": 0.2433,
+          "self_cuda_memory_mb": 461.719
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_15CUDAFunctor_addIfEESt5arrayIPcLy3EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 24,
+          "self_cuda_time_ms": 5.3517,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::native_layer_norm",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.4271,
+          "self_cpu_time_ms": 0.5875,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native53_GLOBAL__N__e58679f9_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb0EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.4271,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.6849,
+          "self_cpu_time_ms": 0.1321,
+          "self_cuda_memory_mb": 18.375
+        },
+        {
+          "name": "_5x_cudnn_ampere_scudnn_128x64_relu_xregs_large_nn_v1",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.6829,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cat",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 0.3693,
+          "self_cpu_time_ms": 0.0212,
+          "self_cuda_memory_mb": 18.469
+        },
+        {
+          "name": "_ZN2at6native40_GLOBAL__N__27eda9f4_8_Shape_cu_85d9f36c19CatArrayBatchedCopyINS1_10OpaqueTypeILj4EEEjLi3ELi64ELi64EEEvPT_NS1_25CatArrInputTensorMetadataIS5_T0_XT2_EXT3_EEENS1_16TensorSizeStrideIS8_Lj4EEEiS8_",
+          "category": "cast_copy",
+          "count": 1,
+          "self_cuda_time_ms": 0.3693,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_15CUDAFunctor_addIfEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+          "category": "cast_copy",
+          "count": 2,
+          "self_cuda_time_ms": 0.2456,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        }
+      ]
+    },
+    "G2_cast_bf16_context": {
+      "policy_mode": "fp32_only",
+      "batch_shape": [
+        32,
+        3,
+        224,
+        224
+      ],
+      "total_self_cuda_ms": 392.307,
+      "total_self_cpu_ms": 196.461,
+      "total_op_calls": 1800,
+      "category_time_ms": {
+        "attention_sdpa": 49.52,
+        "cast_copy": 0.556,
+        "gemm_matmul": 306.186,
+        "layernorm": 6.66,
+        "other": 29.386
+      },
+      "category_calls": {
+        "attention_sdpa": 60,
+        "cast_copy": 3,
+        "gemm_matmul": 148,
+        "layernorm": 75,
+        "other": 1514
+      },
+      "attention_sdpa_ops": [
+        "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+        "aten::_efficient_attention_forward",
+        "aten::_native_multi_head_attention",
+        "aten::_scaled_dot_product_efficient_attention",
+        "aten::scaled_dot_product_attention"
+      ],
+      "top_operators": [
+        {
+          "name": "aten::addmm",
+          "category": "gemm_matmul",
+          "count": 49,
+          "self_cuda_time_ms": 153.121,
+          "self_cpu_time_ms": 0.7962,
+          "self_cuda_memory_mb": 2003.372
+        },
+        {
+          "name": "ampere_sgemm_128x64_tn",
+          "category": "gemm_matmul",
+          "count": 48,
+          "self_cuda_time_ms": 153.038,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::_efficient_attention_forward",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 24.7598,
+          "self_cpu_time_ms": 0.1868,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_Z39fmha_cutlassF_f32_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIfN7cutlass4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 24.7598,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::gelu",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5751,
+          "self_cpu_time_ms": 0.0924,
+          "self_cuda_memory_mb": 888.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_18GeluCUDAKernelImplERNS_18TensorIteratorBaseENS0_8GeluTypeEENKUlvE0_clEvENKUlvE0_clEvEUlfE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 7.5751,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::add",
+          "category": "other",
+          "count": 25,
+          "self_cuda_time_ms": 5.451,
+          "self_cpu_time_ms": 0.207,
+          "self_cuda_memory_mb": 461.719
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4ENS0_15CUDAFunctor_addIfEESt5arrayIPcLy3EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 24,
+          "self_cuda_time_ms": 5.3094,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::native_layer_norm",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.3298,
+          "self_cpu_time_ms": 0.516,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native53_GLOBAL__N__e58679f9_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb0EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 3.3298,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cudnn_convolution",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.4705,
+          "self_cpu_time_ms": 0.1288,
+          "self_cuda_memory_mb": 18.375
+        },
+        {
+          "name": "_5x_cudnn_ampere_scudnn_128x64_relu_xregs_large_nn_v1",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 1.4688,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::cat",
+          "category": "other",
+          "count": 1,
+          "self_cuda_time_ms": 0.3222,
+          "self_cpu_time_ms": 0.0177,
+          "self_cuda_memory_mb": 18.469
+        },
+        {
+          "name": "_ZN2at6native40_GLOBAL__N__27eda9f4_8_Shape_cu_85d9f36c19CatArrayBatchedCopyINS1_10OpaqueTypeILj4EEEjLi3ELi64ELi64EEEvPT_NS1_25CatArrInputTensorMetadataIS5_T0_XT2_EXT3_EEENS1_16TensorSizeStrideIS8_Lj4EEEiS8_",
+          "category": "cast_copy",
+          "count": 1,
+          "self_cuda_time_ms": 0.3222,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native18elementwise_kernelILi128ELi2EZNS0_22gpu_kernel_impl_nocastINS0_15CUDAFunctor_addIfEEEEvRNS_18TensorIteratorBaseERKT_EUliE_EEviT1_",
+          "category": "cast_copy",
+          "count": 2,
+          "self_cuda_time_ms": 0.234,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        }
+      ]
+    },
+    "static_bf16_amp": {
+      "policy_mode": "static_low",
+      "batch_shape": [
+        32,
+        3,
+        224,
+        224
+      ],
+      "total_self_cuda_ms": 143.216,
+      "total_self_cpu_ms": 71.002,
+      "total_op_calls": 3059,
+      "category_time_ms": {
+        "attention_sdpa": 6.618,
+        "cast_copy": 25.006,
+        "gemm_matmul": 88.436,
+        "layernorm": 5.868,
+        "other": 17.288
+      },
+      "category_calls": {
+        "attention_sdpa": 48,
+        "cast_copy": 540,
+        "gemm_matmul": 209,
+        "layernorm": 75,
+        "other": 2187
+      },
+      "attention_sdpa_ops": [
+        "_Z40fmha_cutlassF_bf16_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIN7cutlass10bfloat16_tENS1_4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+        "aten::_efficient_attention_forward",
+        "aten::_scaled_dot_product_efficient_attention",
+        "aten::scaled_dot_product_attention"
+      ],
+      "top_operators": [
+        {
+          "name": "aten::addmm",
+          "category": "gemm_matmul",
+          "count": 37,
+          "self_cuda_time_ms": 26.2814,
+          "self_cpu_time_ms": 0.6684,
+          "self_cuda_memory_mb": 671.764
+        },
+        {
+          "name": "aten::bmm",
+          "category": "gemm_matmul",
+          "count": 12,
+          "self_cuda_time_ms": 17.4518,
+          "self_cpu_time_ms": 0.3391,
+          "self_cuda_memory_mb": 336.0
+        },
+        {
+          "name": "_ZN7cutlass7Kernel2I66cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_64x64_32x6_tn_align8EEvNT_6ParamsE",
+          "category": "gemm_matmul",
+          "count": 12,
+          "self_cuda_time_ms": 17.4518,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_relu_f2f_stages_32x1_tn",
+          "category": "gemm_matmul",
+          "count": 24,
+          "self_cuda_time_ms": 14.5933,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_relu_f2f_tn",
+          "category": "gemm_matmul",
+          "count": 12,
+          "self_cuda_time_ms": 11.6686,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::copy_",
+          "category": "cast_copy",
+          "count": 175,
+          "self_cuda_time_ms": 10.046,
+          "self_cpu_time_ms": 0.8893,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZNS0_25bfloat16_copy_kernel_cudaERNS_18TensorIteratorBaseEEUlfE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "category": "cast_copy",
+          "count": 125,
+          "self_cuda_time_ms": 4.6452,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::add",
+          "category": "other",
+          "count": 25,
+          "self_cuda_time_ms": 4.216,
+          "self_cpu_time_ms": 0.269,
+          "self_cuda_memory_mb": 461.719
+        },
+        {
+          "name": "aten::gelu",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 3.559,
+          "self_cpu_time_ms": 0.1152,
+          "self_cuda_memory_mb": 443.25
+        },
+        {
+          "name": "_ZN2at6native29vectorized_elementwise_kernelILi4EZZZNS0_18GeluCUDAKernelImplERNS_18TensorIteratorBaseENS0_8GeluTypeEENKUlvE0_clEvENKUlvE2_clEvEUlN3c108BFloat16EE_St5arrayIPcLy2EELb0EEEviT0_T1_",
+          "category": "other",
+          "count": 12,
+          "self_cuda_time_ms": 3.559,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::_efficient_attention_forward",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 3.309,
+          "self_cpu_time_ms": 0.1941,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_Z40fmha_cutlassF_bf16_aligned_64x64_rf_sm80N22PyTorchMemEffAttention15AttentionKernelIN7cutlass10bfloat16_tENS1_4arch4Sm80ELb1ELi64ELi64ELi64ELb1ELb1EE6ParamsE",
+          "category": "attention_sdpa",
+          "count": 12,
+          "self_cuda_time_ms": 3.309,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "_ZN2at6native18elementwise_kernelILi128ELi4EZNS0_22gpu_kernel_impl_nocastIZZZNS0_23direct_copy_kernel_cudaERNS_18TensorIteratorBaseEENKUlvE1_clEvENKUlvE10_clEvEUlN3c108BFloat16EE_EEvS4_RKT_EUliE_EEviT1_",
+          "category": "cast_copy",
+          "count": 24,
+          "self_cuda_time_ms": 3.0166,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        },
+        {
+          "name": "aten::native_layer_norm",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 2.9339,
+          "self_cpu_time_ms": 0.423,
+          "self_cuda_memory_mb": -443.25
+        },
+        {
+          "name": "_ZN2at6native53_GLOBAL__N__e58679f9_20_layer_norm_kernel_cu_3ff0b71f28vectorized_layer_norm_kernelIffLb0EEEviT0_PKT_S6_S6_PS3_S7_PS4_",
+          "category": "layernorm",
+          "count": 25,
+          "self_cuda_time_ms": 2.9339,
+          "self_cpu_time_ms": 0.0,
+          "self_cuda_memory_mb": 0.0
+        }
+      ]
+    }
+  }
+}
