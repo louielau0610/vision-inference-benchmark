@@ -175,7 +175,7 @@ baseline_stability:
   process_isolation_trials: 2
   telemetry_enabled: true
   telemetry_backend: mock
-  telemetry_interval_ms: 25.0
+  telemetry_interval_ms: 5.0
   telemetry_overhead_pairs: 3
   run_workload_history: true
   run_process_isolation: false

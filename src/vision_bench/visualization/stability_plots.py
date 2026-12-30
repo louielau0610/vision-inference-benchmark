@@ -66,6 +66,11 @@ def plot_fp32_baseline_contexts(
     )
     rng = np.random.default_rng(42)
 
+    all_y = [float(tr["latency_ms"]) for tr in all_trials]
+    if has_hist and historical_fp32 is not None:
+        all_y.extend(float(v) for vs in historical_fp32.values() for v in vs)
+    y_top = max(all_y) * 1.18 if all_y else 1.0
+
     if has_hist and historical_fp32 is not None:
         ax_h = axes[0, 0]
         h_keys = list(historical_fp32.keys())
@@ -87,7 +92,15 @@ def plot_fp32_baseline_contexts(
                 linewidth=1.8,
                 zorder=5,
             )
-            ax_h.text(idx, mean_v + max(60.0, std_v * 0.4), f"{mean_v:.0f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+            ax_h.text(
+                idx,
+                mean_v + max(y_top * 0.015, std_v * 0.4),
+                f"{mean_v:.0f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.2,
+                fontweight="bold",
+            )
         ax_h.set_xticks(range(len(h_keys)))
         ax_h.set_xticklabels([k.replace("_", "\n") for k in h_keys], fontsize=8.5)
         ax_h.set_ylabel("Strict FP32 Total Pass Latency (ms, n=250)")
@@ -118,7 +131,15 @@ def plot_fp32_baseline_contexts(
             )
         else:
             ax_c.scatter([idx], [mean_v], color="#111827", s=36, zorder=5)
-        ax_c.text(idx, mean_v + max(35.0, float(summ["std"]) * 0.6), f"{mean_v:.1f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+        ax_c.text(
+            idx,
+            mean_v + max(y_top * 0.018, float(summ["std"]) * 0.6),
+            f"{mean_v:.1f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.2,
+            fontweight="bold",
+        )
 
     ax_c.set_xticks(range(len(cond_order)))
     ax_c.set_xticklabels([CONDITION_SHORT.get(c, c) for c in cond_order], fontsize=8.3)
@@ -128,10 +149,6 @@ def plot_fp32_baseline_contexts(
         f"Controlled Experiment G ({exp_g.get('primary_model', 'vit_b_16')}, B={exp_g.get('primary_batch_size', 32)})\n"
         f"Balanced Randomized Blocks ({pa.get('num_sessions', 1)} Sessions, Mean ± 95% Bootstrap CI)"
     )
-    all_y = [float(tr["latency_ms"]) for tr in all_trials]
-    if has_hist and historical_fp32 is not None:
-        all_y.extend(float(v) for vs in historical_fp32.values() for v in vs)
-    y_top = max(all_y) * 1.18 if all_y else 1.0
     ax_c.set_ylim(0, y_top)
 
     fig.suptitle(
@@ -159,7 +176,7 @@ def plot_gpu_telemetry_timeline(
     # Plot session 0 (the representative primary session with dense telemetry)
     samples = prim_tel[0].get("samples", [])
     trials = prim_sess[0].get("trials", [])
-    if len(samples) < 3 or not trials:
+    if len(samples) < 2 or not trials:
         return []
 
     t0 = float(samples[0]["monotonic_ts"])
@@ -216,10 +233,11 @@ def plot_gpu_telemetry_timeline(
 
     # Mark warmup-to-timed transition and trial block boundaries lightly across all 4 panels
     first_timed_t = min(float(tr["start_mono"]) - t0 for tr in trials)
+    x_span = max(float(t_s[-1] - t_s[0]), 1e-3)
     for ax in axes:
         ax.axvline(first_timed_t, color=PALETTE["charcoal"], linestyle="--", linewidth=1.0, alpha=0.75)
     axes[0].text(
-        first_timed_t + 1.0,
+        first_timed_t + 0.01 * x_span,
         axes[0].get_ylim()[1] * 0.94,
         "Timed Randomized Blocks →",
         fontsize=7.8,
