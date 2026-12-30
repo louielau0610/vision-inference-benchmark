@@ -1,0 +1,11 @@
+{
+  "schema_version": "2.0",
+  "suite_manifest": "suite_manifest.json",
+  "updated_utc": "2026-12-30T06:04:18.406549+00:00",
+  "experiments_run": [
+    "exp_g6_isolated_residency"
+  ],
+  "active_run_ids": {
+    "exp_g6_isolated_residency": "20261230T055613Z_g6isolated_ec31c3"
+  }
+}

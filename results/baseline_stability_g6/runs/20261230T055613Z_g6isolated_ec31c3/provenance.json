@@ -1,0 +1,179 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261230T055613Z_g6isolated_ec31c3",
+  "experiment_name": "exp_g6_isolated_residency",
+  "suite_name": "baseline_stability_g6",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-30T05:56:13.406985+00:00",
+  "completed_utc": "2026-12-30T06:04:18.322987+00:00",
+  "git_commit": "b8e009aec12a26d26036c7af914beb2d7f4481d6",
+  "git_dirty": false,
+  "git_status_note": "clean",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "vit_b_16"
+  ],
+  "weights_versions": {},
+  "dataset": "imagenette",
+  "dataset_fingerprint": "b5c2a9a9694fba17",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp32",
+    "fp16_cast"
+  ],
+  "measurement_protocol": {
+    "mode": "residency_ablation",
+    "num_blocks": 3,
+    "trials_per_process": 5,
+    "warmup_passes": 2,
+    "use_subprocesses": true,
+    "telemetry_enabled": true,
+    "telemetry_interval_ms": 100.0,
+    "primary_batch_size": 32
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "baseline_stability_g6",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false,
+      "data_dir": "data",
+      "output_dir": "results/baseline_stability_g6",
+      "randomize_order": true
+    },
+    "baseline_stability": {
+      "enabled": true,
+      "mode": "residency_ablation",
+      "primary_model": "vit_b_16",
+      "control_models": [],
+      "primary_batch_size": 32,
+      "extended_batch_sizes": [],
+      "dataset": "imagenette",
+      "max_samples": 3925,
+      "calibration_fraction": 0.3,
+      "timing_max_samples": 250,
+      "num_sessions": 3,
+      "trials_per_session": 10,
+      "warmup_passes": 2,
+      "extended_trials": 5,
+      "history_trials": 5,
+      "process_isolation_trials": 5,
+      "telemetry_enabled": true,
+      "telemetry_backend": "auto",
+      "telemetry_interval_ms": 100.0,
+      "telemetry_overhead_pairs": 10,
+      "run_workload_history": true,
+      "run_process_isolation": true,
+      "run_timing_comparison": true,
+      "run_operator_profiling": true,
+      "run_adaptive_reevaluation": true,
+      "adaptive_low_precision": "bf16_amp",
+      "adaptive_margin_threshold": 0.02,
+      "fp32_drift_warn_pct": 5.0,
+      "fp32_drift_fail_pct": 10.0,
+      "max_trial_cv_warn_pct": 5.0,
+      "max_trial_cv_fail_pct": 15.0,
+      "max_cross_session_spread_warn_pct": 5.0,
+      "max_cross_session_spread_fail_pct": 12.0,
+      "min_telemetry_coverage_warn": 0.9,
+      "min_telemetry_coverage_fail": 0.7,
+      "max_clock_drop_warn_pct": 10.0,
+      "max_clock_drop_fail_pct": 20.0,
+      "min_trials_per_condition": 5,
+      "residency_ablation_blocks": 3,
+      "residency_trials_per_process": 5,
+      "residency_include_r3_cast_context": true,
+      "residency_use_subprocesses": true,
+      "expected_timing_subset_fingerprint": "b5c2a9a9694fba17"
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261230T055613Z_g6isolated_ec31c3/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1403,
+      "sha256": "27f21b720067e95852e19aae4fed8aefa7eec902638aafd68bd7713b0952989d"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261230T055613Z_g6isolated_ec31c3/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 1771,
+      "sha256": "719d73707e3c8efc384e4fe000d3bfee6c85584fa1a9a907ae65bb5a561c51a0"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_g6_isolated_residency.json",
+      "run_relative_path": "exp_g6_isolated_residency.json",
+      "size_bytes": 364675,
+      "sha256": "538f11012a5a23286ef160a98fc5fa5c90f8e6faea15d444dd65f1195e25b772"
+    },
+    {
+      "role": "telemetry_samples_json",
+      "relative_path": "exp_g6_telemetry_samples.json",
+      "run_relative_path": "exp_g6_telemetry_samples.json",
+      "size_bytes": 2876244,
+      "sha256": "85800226185769bfabc676092fd611f18801c9c9eb50bfdae54cffdaa033c48e"
+    },
+    {
+      "role": "regression_checks_json",
+      "relative_path": "exp_g6_regression_checks.json",
+      "run_relative_path": "exp_g6_regression_checks.json",
+      "size_bytes": 5564,
+      "sha256": "59892d960d049a510e51df5a2149b4e6e59d1b230df9db5dad0f41a641858f0d"
+    },
+    {
+      "role": "trial_measurements_csv",
+      "relative_path": "exp_g6_trial_measurements.csv",
+      "run_relative_path": "exp_g6_trial_measurements.csv",
+      "size_bytes": 20358,
+      "sha256": "58b167b71de386555852875bc695ea7e8c3597aae5cef75a2556c0e0a6bfcb42"
+    },
+    {
+      "role": "per_batch_measurements_csv",
+      "relative_path": "exp_g6_per_batch_measurements.csv",
+      "run_relative_path": "exp_g6_per_batch_measurements.csv",
+      "size_bytes": 48716,
+      "sha256": "8ae06c7decb546f7abdacc92c19989245aa029cf42ac3bbd5a64e6ed2c108661"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_g6_isolated_residency.csv",
+      "run_relative_path": "exp_g6_isolated_residency.csv",
+      "size_bytes": 1138,
+      "sha256": "332e1a8eba3097b7f2b6aa3c1ed1f85626324b7d8408646dca644a3b054d4cb3"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}
