@@ -15,41 +15,53 @@
 
 ## 2. Field Support Matrix on NVIDIA GeForce RTX 4060 Laptop GPU
 
-Measured directly during `results/baseline_stability/` (`run_id=20261230T034736Z_gbaselines_2415a4`, Windows 11, Driver `617.14`, CUDA `12.6`, `nvidia-ml-py 13.620.70`):
+Measured directly during `results/baseline_stability/` (`run_id=20261230T034736Z_gbaselines_2415a4`) and `results/baseline_stability_g6/` (`run_id=20261230T055613Z_g6isolated_ec31c3`, Windows 11, Driver `617.14`, CUDA `12.6`, `nvidia-ml-py 13.620.70`):
 
 | Field | Status | Observed Range / Value | Notes |
 |---|---|---|---|
 | `gpu_uuid`, `device_name` | Supported | `GPU-6a070826-dce9-85e5-7a23-efad093d6dcd` | Static per-session identity |
-| `sm_clock_mhz`, `graphics_clock_mhz` | Supported | `1,373 – 2,640 MHz` | Dynamic Ada Lovelace laptop boost |
-| `memory_clock_mhz` | Supported | `8,201 MHz` | GDDR6 clock |
+| `sm_clock_mhz`, `graphics_clock_mhz` | Supported | `690 – 2,640 MHz` | Dynamic Ada Lovelace laptop boost & throttling |
+| `memory_clock_mhz` | Supported | `8,011 – 8,201 MHz` | GDDR6 clock |
 | `gpu_utilization_pct`, `memory_utilization_pct` | Supported | `0 – 100 %` | Macro NVML utilization sample |
 | `temperature_c` | Supported | `43 – 80 °C` | Thermal throttling onset near `76–80 °C` |
-| `power_draw_w` | Supported | `14 – 100 W` (`~70–75 W` sustained; `34.6 W` during power-cap dip) | Instantaneous board power |
+| `power_draw_w` | Supported | `14 – 100 W` (`~70–78 W` sustained; `34.6 W` during power-cap dip) | Instantaneous board power |
 | **`power_limit_w`** | **Unsupported (`null`)** | **`null`** | **`NVMLError_NotSupported: Not Supported`** on mobile GPU; recorded as `null`, never fabricated as `0` |
-| `enforced_power_limit_w` | Supported | `~132.3 W` | Separate read-only NVML field (`nvmlDeviceGetEnforcedPowerLimit`) |
-| `pstate` | Supported | `P0` | Active performance state |
+| `enforced_power_limit_w` | Supported | `~60.7 – 140.0 W` (`~132.3 W` steady) | Separate read-only NVML field (`nvmlDeviceGetEnforcedPowerLimit`) |
+| `pstate` | Supported | `P0` (transient `P3` during `t=7` dip) | Active performance state |
 | `clock_event_reasons` | Supported | `sw_thermal_slowdown`, `hw_thermal_slowdown`, `hw_slowdown`, `sw_power_cap`, `gpu_idle` | Decoded official NVML bitmask |
 | `vram_used_mb`, `vram_free_mb`, `vram_total_mb` | Supported | Total `8,188 MiB` | Global device VRAM |
-| `torch_allocated_mb`, `torch_reserved_mb`, `torch_peak_allocated_mb` | Supported | `~1,053–1,510 MiB` (ViT-B/16 B=32) | PyTorch allocator counters (non-synchronizing) |
+| `torch_allocated_mb`, `torch_reserved_mb`, `torch_peak_allocated_mb` | Supported | `722–899 MiB` isolated; `3,409 MiB` co-resident | PyTorch allocator counters (non-synchronizing) |
 | `host_cpu_utilization_pct`, `host_ram_available_gb` | Supported | via `psutil` | Non-blocking host load telemetry |
 
 ---
 
-## 3. Achieved Sampling Rate & Measured Telemetry Overhead
+## 3. Window Coverage Depth, Completeness Audit & Raw Preservation
 
-### Sampling Fidelity Across Three Independent Main Sessions (`requested = 100 ms`)
-- `session_0`: `1,481` samples, `10.01 Hz`, mean interval `99.95 ms`, P95 `109.50 ms`, max gap `117.5 ms`, `0` gaps > 2×, `0` poll errors.
-- `session_1`: `1,469` samples, `10.01 Hz`, mean interval `99.97 ms`, P95 `109.42 ms`, max gap `111.6 ms`, `0` gaps > 2×, `0` poll errors.
-- `session_2`: `1,471` samples, `10.01 Hz`, mean interval `99.97 ms`, P95 `109.59 ms`, max gap `111.4 ms`, `0` gaps > 2×, `0` poll errors.
-- **Trial Window Coverage**: `100.0%` (`210/210` primary trials had ≥ 1 in-window telemetry sample).
-
-### Randomized Paired Telemetry Overhead Audit (`ViT-B/16`, `B = 32`, `n = 250`, NVML `100 ms`)
-- **Pilot (`5` randomized pairs)**: Disabled `1,515.7 ms` vs. Enabled `1,520.3 ms` -> **`+0.302%`** (`+4.57 ms`, 95% CI `[-2.66%, +2.74%]`, `10.9 Hz`).
-- **Main (`10` randomized pairs)**: Disabled `1,520.2 ± 67.2 ms` vs. Enabled `1,533.6 ± 37.0 ms` -> **`+0.883%`** (`+13.43 ms`, paired 95% CI `[-25.30, +50.36] ms`, relative 95% CI `[-1.55%, +3.46%]`, `10.8 Hz`, `166` samples).
-- **Interpretation**: NVML polling at `100 ms` shows a small positive point estimate (`~0.3%–0.9%`) whose 95% CI straddles zero on a thermal-throttling laptop GPU, and is an order of magnitude smaller than the `43%–44%` historical FP32 anomaly under investigation.
+- **Presence vs. Coverage Depth**: `TelemetryCollector.slice_window()` explicitly separates simple sample presence (`has_in_window_sample` / `coverage_ok`) from actual coverage depth:
+  - `expected_samples` (`duration_ms / interval_ms`),
+  - `sample_coverage_ratio` (`min(1.0, num_samples / expected_samples)`),
+  - `temporal_span_coverage_ratio` (`(last_ts - first_ts) / duration_s`),
+  - `max_internal_gap_ms` and `coverage_quality` (`full`, `partial`, `nearest_fallback_only`, `missing`).
+- **Session Completeness Diagnostics (`audit_telemetry_completeness`)**: Reports `expected_sample_count`, `actual_sample_count`, `effective_sampling_hz`, `max_gap_ms`, `window_presence_ratio`, `mean_sample_coverage_ratio`, `mean_temporal_span_coverage_ratio`, `nearest_fallback_usage_count`, and `unavailable_hardware_fields`.
+- **Raw Telemetry Preservation Scope**:
+  - **New experiments (including `results/baseline_stability_g6/`)**: Persist full point-by-point raw telemetry samples across **all** enabled phases (`primary_sessions`, `control_sessions`, `process_isolation`, `timing_methodology`, `workload_history`, `isolated_residency`, and `adaptive_reevaluation`), traceable by `run_id`, `session_id`, `condition`, `trial_index`, and `monotonic_ts`. In `results/baseline_stability_g6/exp_g6_telemetry_samples.json`, all **12** isolated processes preserved **2,517** raw 100 ms samples (`99.0%–100.0%` of expected sample count, `window_presence_ratio = 1.0`, `mean_sample_coverage_ratio = 0.976–1.000`, `mean_temporal_span_coverage_ratio = 0.927–0.957`).
+  - **Historical `results/baseline_stability/` (`run_id=20261230T034736Z_gbaselines_2415a4`)**: Saved raw point-by-point samples for `primary_sessions` (`1,481 / 1,469 / 1,471` samples at `10.01 Hz`, `0` gaps > 2×, `0` poll errors, `100.0%` trial window presence across 210 trials) and `control_sessions`. For its secondary phases (`timing_methodology`, `workload_history`, `process_isolation`, `adaptive_reevaluation`), **raw point-by-point telemetry is unavailable** — per-trial window summaries are preserved verbatim and no missing raw points are fabricated or interpolated.
 
 ---
 
-## 4. Temporal Resolution Caveat
+## 4. Measured Telemetry Overhead (Consistent Ratio-of-Means Estimator)
 
-Hardware telemetry sampled at `~10 Hz` captures **macroscopic trial-window device state** (sustained clocks, power envelope, thermal throttling regimes, and P-states). It must **never** be interpreted as the instantaneous hardware state of an individual sub-millisecond CUDA kernel.
+To ensure estimator consistency, `measure_telemetry_overhead()` computes both the point estimate and its paired bootstrap 95% confidence interval using the **same ratio-of-means functional**:
+`mean(enabled_ms) / mean(disabled_ms) - 1`, jointly resampling paired `(enabled_i, disabled_i)` trials with replacement.
+
+### Offline Recomputed Main Overhead Audit (`results/baseline_stability/`, `ViT-B/16`, `B = 32`, `n = 250`, NVML `100 ms`, `10` randomized pairs)
+- Disabled mean: `1,520.19 ± 67.22 ms` | Enabled mean: `1,533.62 ± 36.98 ms` (`10.80 Hz`, `166` samples)
+- Paired absolute difference: **`+13.43 ms`** (95% paired bootstrap CI `[-25.30, +50.36] ms`)
+- **Unified ratio-of-means relative overhead**: **`+0.883%`**, 95% paired bootstrap CI **`[-1.72%, +3.37%]`** *(replaces the earlier mixed mean-of-ratios CI `[-1.55%, +3.46%]` using the exact same preserved raw pairs)*
+- **Interpretation**: NVML polling at `100 ms` shows a small positive point estimate (`+0.88%`) whose 95% CI straddles zero on a dynamic-boost laptop GPU.
+
+---
+
+## 5. Temporal Resolution Caveat
+
+Hardware telemetry sampled at `~10 Hz` captures **macroscopic trial-window device state** (sustained clocks, power envelope, thermal throttling regimes, and P-states). It must **never** be interpreted as the instantaneous hardware state of an individual sub-millisecond CUDA kernel. Experiment G6 directly illustrates this boundary: 10 of 12 isolated processes logged NVML `hw_thermal_slowdown` at `76.8–78.3 °C` alongside `1,727–2,304 ms` latency dispersion even though `100 ms`-averaged SM clocks read `1,950–2,146 MHz` — indicating sub-100 ms hardware throttle pulsing below macro sampling resolution.
