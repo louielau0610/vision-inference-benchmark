@@ -1,0 +1,159 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20261230T095227Z_hlinuxcomp_193c01",
+  "experiment_name": "exp_h_linux_compile",
+  "suite_name": "linux_docker_validation",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2026-12-30T09:52:28.085454+00:00",
+  "completed_utc": "2026-12-30T10:01:44.022858+00:00",
+  "git_commit": "d4570f4e73d457ff8d8c19cbf8671e61847744ac",
+  "git_dirty": false,
+  "git_status_note": "env_injected_container",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "resnet50",
+    "vit_b_16"
+  ],
+  "weights_versions": {},
+  "dataset": "imagenette",
+  "dataset_fingerprint": "b5c2a9a9694fba17",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "eager_fp32",
+    "eager_bf16_amp",
+    "compile_default_bf16_amp",
+    "compile_reduce_overhead_bf16_amp"
+  ],
+  "measurement_protocol": {
+    "batch_sizes": [
+      1,
+      8,
+      32
+    ],
+    "modes": [
+      "eager_fp32",
+      "eager_bf16_amp",
+      "compile_default_bf16_amp",
+      "compile_reduce_overhead_bf16_amp"
+    ],
+    "warmup_passes": 2,
+    "num_trials": 10,
+    "telemetry_enabled": true,
+    "telemetry_interval_ms": 100.0
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "linux_docker_validation",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false,
+      "data_dir": "data",
+      "output_dir": "results/linux_docker_validation",
+      "randomize_order": true
+    },
+    "linux_compile": {
+      "enabled": true,
+      "models": [
+        "resnet50",
+        "vit_b_16"
+      ],
+      "batch_sizes": [
+        1,
+        8,
+        32
+      ],
+      "dataset": "imagenette",
+      "max_samples": 3925,
+      "calibration_fraction": 0.3,
+      "timing_max_samples": 250,
+      "timing_max_samples_b1": 64,
+      "modes": [
+        "eager_fp32",
+        "eager_bf16_amp",
+        "compile_default_bf16_amp",
+        "compile_reduce_overhead_bf16_amp"
+      ],
+      "warmup_passes": 2,
+      "num_trials": 10,
+      "telemetry_enabled": true,
+      "telemetry_backend": "auto",
+      "telemetry_interval_ms": 100.0,
+      "expected_timing_subset_fingerprint": "b5c2a9a9694fba17"
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Linux-6.6.114.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.11.11",
+    "pytorch_version": "2.6.0+cu124",
+    "torchvision_version": "0.21.0+cu124",
+    "cuda_runtime_version": "12.4",
+    "cudnn_version": 90100,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": null,
+    "tensorrt_version": null
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20261230T095227Z_hlinuxcomp_193c01/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 1471,
+      "sha256": "a47cdd0cb24c7329c13c72448e2b69179168a4d6c118ecdc48f75fa85eb40ab4"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20261230T095227Z_hlinuxcomp_193c01/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 911,
+      "sha256": "10b4cf78f1c3f990fde5fd789b005c8f385970eac43d76e9771a6331acfe16a2"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_h_linux_compile.json",
+      "run_relative_path": "exp_h_linux_compile.json",
+      "size_bytes": 1187630,
+      "sha256": "84d2df2920de57860a77f8a914da68deb45369cd417b2c6068b0f66d2bebe814"
+    },
+    {
+      "role": "telemetry_samples_json",
+      "relative_path": "exp_h_telemetry_samples.json",
+      "run_relative_path": "exp_h_telemetry_samples.json",
+      "size_bytes": 5317090,
+      "sha256": "2495cc715a946fd23baa109b7a351c4fe9870bc906706db609641b7e3242df06"
+    },
+    {
+      "role": "trial_measurements_csv",
+      "relative_path": "exp_h_trial_measurements.csv",
+      "run_relative_path": "exp_h_trial_measurements.csv",
+      "size_bytes": 51895,
+      "sha256": "0be983145fa8c6be8bfedab3ec936f286be926edeede57b2da40697325f49ea7"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_h_linux_compile.csv",
+      "run_relative_path": "exp_h_linux_compile.csv",
+      "size_bytes": 7497,
+      "sha256": "52a09159dd855f2db894cea37982f9dc592ca496352d5b61e28ad1b3e178ac5a"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}

@@ -654,15 +654,15 @@ def plot_linux_docker_triton_compile(exp_h: dict[str, Any], out_dir: Path) -> li
             )
             for xi, v, he in zip(x + offset, vals, hi_e, strict=True):
                 if v > 0:
-                    ax.text(xi, v + he + y_max * 0.025, f"{v:.2f}×", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
+                    ax.text(xi, v + he + y_max * 0.025, f"{v:.2f}×", ha="center", va="bottom", fontsize=6.7, fontweight="bold")
         ax.axhline(1.0, color="#6B7280", linestyle="--", linewidth=0.9)
         ax.set_xticks(x)
         ax.set_xticklabels([f"B={b}" for b in bs_list], fontsize=8.8)
-        ax.set_ylim(0, y_max * 1.24)
+        ax.set_ylim(0, y_max * 1.32)
         ax.set_ylabel("Speedup vs. Strict FP32 Eager (×)")
         ax.set_title(f"{pretty_m.get(model_name, model_name)}\n(Mean ± 95% Ratio-of-Means CI)")
         if m_idx == 0:
-            ax.legend(loc="upper left", fontsize=7.2)
+            ax.legend(loc="upper right", fontsize=7.0, framealpha=0.92)
 
     # Rightmost panel: One-time cold compile + first-pass time (seconds)
     ax_c = axes[0, len(models)]

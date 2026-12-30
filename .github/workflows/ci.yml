@@ -30,14 +30,45 @@ jobs:
           pip install --no-deps -e .
           pip install pytest
 
-      - name: Audit committed full_gpu, baseline_stability, and baseline_stability_g6 artifacts (read-only)
+      - name: Audit committed full_gpu, baseline_stability, baseline_stability_g6, and linux_docker_validation artifacts (read-only)
         run: |
           vision-bench provenance --input results/full_gpu
           vision-bench provenance --input results/baseline_stability
           vision-bench provenance --input results/baseline_stability_g6
+          vision-bench provenance --input results/linux_docker_validation
 
       - name: Run cross-platform provenance, migration & script routing tests
         run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
+
+  docker-container-audit:
+    name: Docker Container Audit (Non-Root Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (raw committed bytes)
+        uses: actions/checkout@v4
+
+      - name: Build lightweight non-root audit container image
+        run: docker build -f docker/Dockerfile.cpu --target audit -t vision-bench:audit .
+
+      - name: Verify non-root UID and read-only cross-platform provenance across all 4 suites
+        run: |
+          set -euo pipefail
+          UID_VAL="$(docker run --rm --entrypoint id vision-bench:audit -u)"
+          echo "Container UID=${UID_VAL}"
+          test "${UID_VAL}" = "10001"
+          for suite in full_gpu baseline_stability baseline_stability_g6 linux_docker_validation; do
+            echo "=== Auditing results/${suite} inside Linux container (:ro) ==="
+            docker run --rm -v "${PWD}/results:/workspace/results:ro" \
+              vision-bench:audit provenance --input "results/${suite}"
+          done
+
+      - name: Run stdlib provenance and orchestration tests inside audit container
+        run: |
+          docker run --rm --entrypoint pytest \
+            -v "${PWD}/results:/workspace/results:ro" \
+            -v "${PWD}/scripts:/workspace/scripts:ro" \
+            vision-bench:audit -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
 
   lint-and-test:
     name: Lint & Full CPU Suite (Python ${{ matrix.python-version }})
@@ -68,11 +99,12 @@ jobs:
       - name: Check environment diagnostics
         run: vision-bench doctor
 
-      - name: Audit committed full_gpu, baseline_stability, and baseline_stability_g6 artifacts (read-only)
+      - name: Audit committed full_gpu, baseline_stability, baseline_stability_g6, and linux_docker_validation artifacts (read-only)
         run: |
           vision-bench provenance --input results/full_gpu
           vision-bench provenance --input results/baseline_stability
           vision-bench provenance --input results/baseline_stability_g6
+          vision-bench provenance --input results/linux_docker_validation
 
       - name: Validate GPU suite orchestration script (syntax & dry-run)
         run: |

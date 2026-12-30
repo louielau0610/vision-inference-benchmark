@@ -30,8 +30,8 @@ Most vision inference benchmarks report throughput alone, omitting numerical dri
    Moving 256 real region crops (`ResNet-50`, `fp16_amp`) from `PIL CPU + NCHW` (`710.2 ms`) to `GPU Tensor + channels_last` (`255.1 ms`) delivers **`2.78×` speedup (`-64.1%` latency, `1,004 reg/s`)**. Direct pairwise audits prove **`0/256` Top-1 flips** for both `gpu_nchw vs. gpu_channels_last` (`logit MAE 0.00047`) and `pil_nchw vs. pil_channels_last`, while `pil_nchw vs. gpu_nchw` and `pil_nchw vs. gpu_channels_last` flip the **exact same 11/256 low-margin regions (`Jaccard = 1.0`)** due to `0.282` uint8 pixel MAE between PIL bilinear and GPU `F.interpolate`.
 4. **Shared-image patch reuse + batched focal crops + `FP16 AMP` speeds up dual-view `ViT-B/16` region encoding by `4.11×` on 50 COCO 2017 scenes — while naive view-disagreement fallback fails (Experiment F2).**
    Across `505` variable ground-truth boxes (`4–16`/image), sharing full-image ViT patch encoding yields `1.93×`, batching `1.2×` focal crops (`B=16`) reaches `2.23×`, and `FP16 AMP` achieves **`4.11×`** (`16.25 s → 3.95 s`, `127.8 reg/s`, mean feature cosine `0.999999`). Global-patch vs. local-CLS cosine exhibits no significant correlation with FP16 feature drift (`Spearman ρ = 0.014, p = 0.748`), confirming that uncalibrated adaptive fallback (`10.39 s`, `100%` fallback) should never be deployed without first validating task-native error correlation.
-5. **Batching and backend speedups are architecture- and hardware-specific (Experiments A & D).**
-   At `B=32`, `FP16 AMP` scales `ViT-B/16` by `2.60×` and `ResNet-50` by `2.57×`, while `ONNX Runtime CUDA` delivers `1.88×` over Eager on `ResNet-50 FP32` (`B=1`). On a 24-SM RTX 4060, `torch.compile` (Inductor) accelerates `ViT-B/16 fp16_cast` by `1.71×` at `B=1` but regresses to `0.63×–0.82×` at `B=8, 32` due to SM-count autotune limits.
+5. **Batching, backend, and Linux Triton `torch.compile` speedups separate launch-bound vs. compute-bound regimes (Experiments A, D & H).**
+   At `B=32`, `FP16 AMP` scales `ViT-B/16` by `2.60×` and `ResNet-50` by `2.57×`, while `ONNX Runtime CUDA` delivers `1.88×` over Eager on `ResNet-50 FP32` (`B=1`). Whereas Windows-native `torch.compile` without Triton regressed on `ViT-B/16` (`0.63×–0.82×` in Experiment D), running inside a **non-root Linux CUDA Docker container with native Triton 3.2.0 (Experiment H)** flips the result: `torch.compile(mode="reduce-overhead")` with `BF16 AMP` delivers **`5.06×` vs. FP32 (`8.27×` vs. Eager BF16, `CV = 0.29%`)** on launch-bound `ResNet-50 B=1`, **`3.10×` vs. FP32 (`+35.7%` vs. Eager BF16, `-161 MiB` VRAM)** on `ResNet-50 B=32`, and **`2.88×` vs. FP32 (`+14.1%` vs. Eager BF16, `-166 MiB` VRAM, `0/250` flips)** on `ViT-B/16 B=32`. See [docs/linux_docker.md](docs/linux_docker.md).
 
 ---
 
@@ -103,6 +103,7 @@ pytest -q -m "not gpu"
 | **F2 — Region Vision Workload** | `vision-bench workload --config configs/region_workload.yaml` | Shared-image ViT-B/16 patch pooling + batched focal crops on 50 COCO 2017 scenes | [docs/region_workloads.md](docs/region_workloads.md), [fig15](assets/fig15_region_workload_scaling.png) |
 | **G — Telemetry & FP32 Stability** | `vision-bench stability --config configs/baseline_stability.yaml` | NVML telemetry, controlled FP32 stability (`G0`–`G5`), timing audit, `torch.profiler`, adaptive re-eval | [docs/baseline_stability.md](docs/baseline_stability.md), [docs/gpu_telemetry.md](docs/gpu_telemetry.md), [fig16](assets/fig16_fp32_baseline_contexts.png)–[fig20](assets/fig20_adaptive_controlled_reeval.png) |
 | **G6 — Isolated Residency Ablation** | `vision-bench stability --config configs/residency_ablation_g6.yaml` | Fresh-process VRAM residency ablation (`R0`–`R3`, 12 PIDs, 6-stage memory lifecycle, full raw telemetry) | [docs/baseline_stability.md](docs/baseline_stability.md), [report.md](results/baseline_stability_g6/report.md), [fig21](assets/fig21_isolated_residency_ablation.png) |
+| **H — Linux Docker & Triton Compile** | `bash scripts/run_docker_gpu.sh` / `vision-bench run --config configs/linux_docker_validation.yaml --only exp_h` | Non-root Linux CUDA Docker + Triton 3.2.0 `torch.compile` (`default` vs. `reduce-overhead`) across `B=1, 8, 32` | [docs/linux_docker.md](docs/linux_docker.md), [report.md](results/linux_docker_validation/report.md), [fig22](assets/fig22_linux_docker_triton_compile.png) |
 
 ---
 
@@ -115,6 +116,10 @@ Every published result under `results/full_gpu/` is serialized in canonical **UT
   vision-bench provenance --input results/full_gpu
   vision-bench provenance --input results/baseline_stability
   vision-bench provenance --input results/baseline_stability_g6
+  vision-bench provenance --input results/linux_docker_validation
+  # Or inside a non-root Linux audit container (uid=10001, read-only mounts):
+  docker build -f docker/Dockerfile.cpu --target audit -t vision-bench:audit .
+  docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/linux_docker_validation
   ```
 - **Regenerating reports and figures offline** (fails fast if any integrity check fails; cross-experiment historical overlays require an explicit verified `--historical-results-dir`):
   ```bash
