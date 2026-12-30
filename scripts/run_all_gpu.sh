@@ -131,33 +131,35 @@ fi
 if should_run "data"; then
   run_cmd "2a. Prepare Imagenette2-320 Validation Set" \
     vision-bench data --dataset imagenette --data-dir "${DATA_DIR}"
-  run_cmd "2b. Prepare COCO 2017 Multi-Region Validation Subset (50 images)" \
-    vision-bench data --dataset coco_regions --data-dir "${DATA_DIR}" --max-images 50
+  run_cmd "2b. Prepare COCO 2017 Multi-Region Validation Subset (min_boxes=4, 50 images)" \
+    vision-bench data --dataset coco_regions --data-dir "${DATA_DIR}" --max-images 50 --min-boxes 4
+  run_cmd "2c. Prepare COCO 2017 Dense Subset for Experiment C (min_boxes=8, 16 images)" \
+    vision-bench data --dataset coco_regions --data-dir "${DATA_DIR}" --max-images 16 --min-boxes 8
 fi
 
 if should_run "abd"; then
   run_cmd "3. Run Experiments A, B, and D (Scaling, Precision Reliability, Backends)" \
-    vision-bench run --config configs/full_gpu.yaml --output-dir "${OUTPUT_DIR}"
+    vision-bench run --config configs/full_gpu.yaml --output-dir "${OUTPUT_DIR}" --data-dir "${DATA_DIR}"
 fi
 
 if should_run "c"; then
   run_cmd "4. Run Experiment C (Region-Level Batched Inference)" \
-    vision-bench regions --config configs/regions.yaml --output-dir "${OUTPUT_DIR}"
+    vision-bench regions --config configs/regions.yaml --output-dir "${OUTPUT_DIR}" --data-dir "${DATA_DIR}"
 fi
 
 if should_run "e"; then
   run_cmd "5. Run Experiment E (Profiling & 2x2 Controlled Ablation)" \
-    vision-bench profile --config configs/profiling.yaml --output-dir "${OUTPUT_DIR}"
+    vision-bench profile --config configs/profiling.yaml --output-dir "${OUTPUT_DIR}" --data-dir "${DATA_DIR}"
 fi
 
 if should_run "f"; then
   run_cmd "6. Run Experiment F (Confidence-Aware Adaptive Precision Inference)" \
-    vision-bench adaptive --config configs/adaptive.yaml --output-dir "${OUTPUT_DIR}"
+    vision-bench adaptive --config configs/adaptive.yaml --output-dir "${OUTPUT_DIR}" --data-dir "${DATA_DIR}"
 fi
 
 if should_run "f2"; then
   run_cmd "7. Run Experiment F2 (Shared-Image + Batched Focal-Crop Region Workload)" \
-    vision-bench workload --config configs/region_workload.yaml --output-dir "${OUTPUT_DIR}"
+    vision-bench workload --config configs/region_workload.yaml --output-dir "${OUTPUT_DIR}" --data-dir "${DATA_DIR}"
 fi
 
 if should_run "provenance"; then

@@ -46,30 +46,35 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_run.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
     p_run.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_run.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
     # regions
     p_reg = sub.add_parser("regions", help="Run Experiment C: Region-level batched inference.")
     p_reg.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
     p_reg.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
     p_reg.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_reg.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
     # profile
     p_prof = sub.add_parser("profile", help="Run Experiment E: Profiling and 2x2 ablation.")
     p_prof.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
     p_prof.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
     p_prof.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_prof.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
     # adaptive
     p_adapt = sub.add_parser("adaptive", help="Run Experiment F: Adaptive precision inference.")
     p_adapt.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
     p_adapt.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
     p_adapt.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_adapt.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
     # workload
     p_wl = sub.add_parser("workload", help="Run Experiment F2: Shared-image region vision workload.")
     p_wl.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
     p_wl.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
     p_wl.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_wl.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
     # provenance audit / migrate (stdlib-only — no PyTorch import required!)
     p_prov = sub.add_parser("provenance", help="Audit or migrate suite provenance manifests.")
@@ -110,6 +115,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_data.add_argument("--data-dir", default="data", type=str, help="Local dataset cache directory.")
     p_data.add_argument("--max-images", default=50, type=int, help="Max COCO val2017 subset images.")
+    p_data.add_argument("--min-boxes", default=4, type=int, help="Minimum GT boxes per COCO image.")
     p_data.add_argument("--seed", default=42, type=int, help="Deterministic sampling seed.")
 
     return parser
@@ -175,15 +181,17 @@ def main(argv: list[str] | None = None) -> int:
             cfg.device = args.device
         if args.output_dir:
             cfg.output_dir = args.output_dir
+        if args.data_dir:
+            cfg.data_dir = args.data_dir
 
-        only_map = {
-            "run": args.only,
+        fixed_only_map = {
             "regions": "exp_c",
             "profile": "exp_e",
             "adaptive": "exp_f",
             "workload": "exp_f2",
         }
-        out_dir = run_benchmark_suite(cfg, only_experiment=only_map[args.command])
+        only_experiment = args.only if args.command == "run" else fixed_only_map[args.command]
+        out_dir = run_benchmark_suite(cfg, only_experiment=only_experiment)
         label_map = {
             "run": "Benchmark",
             "regions": "Region batching benchmark",
@@ -219,7 +227,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Imagenette2-320 ready at: {p}")
         if args.dataset in {"coco_regions", "all"}:
             p = ensure_coco_val_subset(
-                data_dir, max_images=args.max_images, seed=args.seed, download=True
+                data_dir,
+                max_images=args.max_images,
+                min_boxes_per_image=args.min_boxes,
+                seed=args.seed,
+                download=True,
             )
             print(f"COCO val2017 subset ready at: {p}")
         return 0

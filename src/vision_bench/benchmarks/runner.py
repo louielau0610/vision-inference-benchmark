@@ -169,6 +169,20 @@ def run_benchmark_suite(
             return only_experiment == key
         return enabled
 
+    def _suite_meta(*, include_randomize: bool = True) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            "name": cfg.name,
+            "seed": cfg.seed,
+            "device": str(device),
+            "pretrained": cfg.pretrained,
+            "allow_tf32": cfg.allow_tf32,
+            "data_dir": str(cfg.data_dir),
+            "output_dir": str(cfg.output_dir),
+        }
+        if include_randomize:
+            meta["randomize_order"] = cfg.randomize_order
+        return meta
+
     if _should_run("exp_a", cfg.batch_scaling.enabled):
         logger.info("=== Running Experiment A: Batch Size Scaling ===")
         _execute_tracked_experiment(
@@ -181,14 +195,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "batch_scaling": asdict(cfg.batch_scaling),
             },
             measurement_protocol={
@@ -224,13 +231,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "precision_reliability": asdict(cfg.precision_reliability),
             },
             measurement_protocol={
@@ -264,14 +265,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "region_batching": asdict(cfg.region_batching),
             },
             measurement_protocol={
@@ -306,13 +300,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "backend_comparison": asdict(cfg.backend_comparison),
             },
             measurement_protocol={
@@ -346,13 +334,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "profiling": asdict(cfg.profiling),
             },
             measurement_protocol={
@@ -389,14 +371,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "adaptive_precision": asdict(cfg.adaptive_precision),
             },
             measurement_protocol={
@@ -433,13 +408,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "region_workload": asdict(cfg.region_workload),
             },
             measurement_protocol={

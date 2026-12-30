@@ -82,38 +82,41 @@ if (Test-ShouldRun "data") {
     Invoke-BenchStep -Label "2a. Prepare Imagenette2-320 Validation Set" -Arguments @(
         "data", "--dataset", "imagenette", "--data-dir", $DataDir
     )
-    Invoke-BenchStep -Label "2b. Prepare COCO 2017 Multi-Region Validation Subset (50 images)" -Arguments @(
-        "data", "--dataset", "coco_regions", "--data-dir", $DataDir, "--max-images", "50"
+    Invoke-BenchStep -Label "2b. Prepare COCO 2017 Multi-Region Validation Subset (min_boxes=4, 50 images)" -Arguments @(
+        "data", "--dataset", "coco_regions", "--data-dir", $DataDir, "--max-images", "50", "--min-boxes", "4"
+    )
+    Invoke-BenchStep -Label "2c. Prepare COCO 2017 Dense Subset for Experiment C (min_boxes=8, 16 images)" -Arguments @(
+        "data", "--dataset", "coco_regions", "--data-dir", $DataDir, "--max-images", "16", "--min-boxes", "8"
     )
 }
 
 if (Test-ShouldRun "abd") {
     Invoke-BenchStep -Label "3. Run Experiments A, B, and D (Scaling, Precision Reliability, Backends)" -Arguments @(
-        "run", "--config", "configs/full_gpu.yaml", "--output-dir", $OutputDir
+        "run", "--config", "configs/full_gpu.yaml", "--output-dir", $OutputDir, "--data-dir", $DataDir
     )
 }
 
 if (Test-ShouldRun "c") {
     Invoke-BenchStep -Label "4. Run Experiment C (Region-Level Batched Inference)" -Arguments @(
-        "regions", "--config", "configs/regions.yaml", "--output-dir", $OutputDir
+        "regions", "--config", "configs/regions.yaml", "--output-dir", $OutputDir, "--data-dir", $DataDir
     )
 }
 
 if (Test-ShouldRun "e") {
     Invoke-BenchStep -Label "5. Run Experiment E (Profiling & 2x2 Controlled Ablation)" -Arguments @(
-        "profile", "--config", "configs/profiling.yaml", "--output-dir", $OutputDir
+        "profile", "--config", "configs/profiling.yaml", "--output-dir", $OutputDir, "--data-dir", $DataDir
     )
 }
 
 if (Test-ShouldRun "f") {
     Invoke-BenchStep -Label "6. Run Experiment F (Confidence-Aware Adaptive Precision Inference)" -Arguments @(
-        "adaptive", "--config", "configs/adaptive.yaml", "--output-dir", $OutputDir
+        "adaptive", "--config", "configs/adaptive.yaml", "--output-dir", $OutputDir, "--data-dir", $DataDir
     )
 }
 
 if (Test-ShouldRun "f2") {
     Invoke-BenchStep -Label "7. Run Experiment F2 (Shared-Image + Batched Focal-Crop Region Workload)" -Arguments @(
-        "workload", "--config", "configs/region_workload.yaml", "--output-dir", $OutputDir
+        "workload", "--config", "configs/region_workload.yaml", "--output-dir", $OutputDir, "--data-dir", $DataDir
     )
 }
 
