@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Onl
   - Inconsistent 5-field artifact mapping (`role`, `relative_path`, `run_relative_path`, `size_bytes`, `sha256`) between `suite_manifest.json` and `runs/<run_id>/provenance.json`, duplicate paths, or `primary_artifact` not pointing to a registered `raw_json`
   - Invalid active run reference (`run_id` / `experiment_name` mismatch or non-`completed` status in either manifest or provenance)
   - *Formal report isolation*: Formal reports (`report.md`) read **strictly** from verified, active, `completed` `primary_artifact` entries in `suite_manifest.json` and never silently ingest unregistered or orphan directory JSONs.
-  - *Diagnostic override*: `vision-bench report --input <dir> --allow-unverified` writes to **`report_unverified.md`** (and `figures_unverified/` by default) stamped with an **`UNVERIFIED DIAGNOSTIC REPORT`** banner so verified formal reports and figures are never overwritten.
+  - *Diagnostic override*: `vision-bench report --input <dir> --allow-unverified` writes to **`report_unverified.md`** and an isolated **`figures_unverified/`** subdirectory (even when `--figures-dir` is explicitly provided) stamped with an **`UNVERIFIED DIAGNOSTIC REPORT`** banner so verified formal reports, SVGs, and PNGs are never overwritten.
 - **Historical & Environmental Warnings (surfaced in audit output and `report.md`; do NOT invalidate verified artifacts)**:
   - `migrated_legacy`: pre-v2 artifact whose original Git SHA or overwritten timestamp is honestly labeled `legacy_unknown`.
   - `git_dirty`: experiment run executed while uncommitted files existed in the working tree.

@@ -19,6 +19,7 @@ from vision_bench.provenance import (
     finalize_experiment_run,
     load_suite_manifest,
     migrate_legacy_results,
+    sha256_file,
     validate_suite_manifest,
 )
 from vision_bench.visualization.plots import generate_all_reports_and_figures
@@ -452,3 +453,107 @@ def test_historical_legacy_warnings_do_not_block_formal_report(tmp_path: Path) -
     txt = report_path.read_text(encoding="utf-8")
     assert "UNVERIFIED DIAGNOSTIC REPORT" not in txt
     assert "migrated legacy provenance" in txt
+
+
+def test_diagnostic_report_with_explicit_figures_dir_preserves_formal_figures_and_report(
+    tmp_path: Path,
+) -> None:
+    """Unverified diagnostic mode with explicit --figures-dir must NEVER overwrite formal report.md, PNGs, or SVGs."""
+    out_dir = tmp_path / "suite_results"
+    formal_figs = tmp_path / "formal_figures"
+    cfg_path = tmp_path / "cfg_two_bs.yaml"
+    cfg_path.write_text(
+        f"""
+name: diag_isolation_test
+seed: 42
+device: cpu
+pretrained: false
+allow_tf32: false
+output_dir: {out_dir.as_posix()}
+data_dir: {(tmp_path / "data").as_posix()}
+cache_dir: {(tmp_path / "cache").as_posix()}
+
+batch_scaling:
+  enabled: true
+  models: [mobilenet_v3_large]
+  batch_sizes: [1, 2]
+  precisions: [fp32]
+  warmup_iters: 1
+  timed_iters: 1
+  num_trials: 2
+  include_e2e_transfer: false
+
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+""",
+        encoding="utf-8",
+    )
+    run_benchmark_suite(load_config(cfg_path), only_experiment="exp_a")
+
+    # 1. Generate formal verified report + PNG/SVG figures into explicit formal_figs
+    formal_report, formal_generated = generate_all_reports_and_figures(out_dir, figures_dir=formal_figs)
+    assert formal_report == out_dir / "report.md"
+    assert formal_generated
+    formal_fig_files = sorted(
+        p for p in formal_figs.iterdir() if p.is_file() and p.suffix in {".png", ".svg"}
+    )
+    assert any(p.suffix == ".png" for p in formal_fig_files)
+    assert any(p.suffix == ".svg" for p in formal_fig_files)
+
+    formal_report_sha = sha256_file(formal_report)
+    formal_fig_hashes = {p.name: sha256_file(p) for p in formal_fig_files}
+
+    # 2. Tamper with raw artifact so integrity validation fails
+    exp_a_json = out_dir / "exp_a_batch_scaling.json"
+    tampered = json.loads(exp_a_json.read_text(encoding="utf-8"))
+    tampered["records"][0]["throughput_mean_ips"] = 999999.0
+    write_text_canonical(exp_a_json, json.dumps(tampered, indent=2) + "\n")
+
+    # 3. Invoke CLI diagnostic mode WITH explicit --figures-dir pointing to formal_figs
+    rc = cli_main(
+        [
+            "report",
+            "--input",
+            str(out_dir),
+            "--figures-dir",
+            str(formal_figs),
+            "--allow-unverified",
+        ]
+    )
+    assert rc == 0
+
+    # 4. Formal report.md AND every pre-existing PNG & SVG in formal_figs MUST have identical SHA-256!
+    assert sha256_file(formal_report) == formal_report_sha
+    for name, expected_sha in formal_fig_hashes.items():
+        assert sha256_file(formal_figs / name) == expected_sha, f"Formal figure {name} was overwritten!"
+
+    # 5. Diagnostic report & figures MUST be isolated cleanly
+    diag_report = out_dir / "report_unverified.md"
+    diag_figs_dir = formal_figs / "figures_unverified"
+    assert diag_report.exists()
+    assert diag_figs_dir.exists()
+    diag_txt = diag_report.read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_txt
+    assert "figures_unverified" in diag_txt
+
+    diag_fig_files = sorted(
+        p for p in diag_figs_dir.iterdir() if p.is_file() and p.suffix in {".png", ".svg"}
+    )
+    assert any(p.suffix == ".png" for p in diag_fig_files)
+    assert any(p.suffix == ".svg" for p in diag_fig_files)
+
+    # Also verify Python API return paths are strictly inside isolated diagnostic directory
+    ret_report, ret_figs = generate_all_reports_and_figures(
+        out_dir, figures_dir=formal_figs, allow_unverified=True
+    )
+    assert ret_report == diag_report
+    assert ret_figs
+    assert all(p.parent == diag_figs_dir for p in ret_figs)
+    for name, expected_sha in formal_fig_hashes.items():
+        assert sha256_file(formal_figs / name) == expected_sha

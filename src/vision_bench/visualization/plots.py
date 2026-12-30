@@ -820,20 +820,24 @@ def _write_markdown_report(
     exp_f: dict[str, Any] | None = None,
     exp_f2: dict[str, Any] | None = None,
     unverified_diagnostic: bool = False,
+    figures_dir: Path | None = None,
 ) -> Path:
     """Generate a traceable Markdown summary report from raw JSON results."""
     lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
 
     if unverified_diagnostic:
-        lines.extend(
-            [
-                "> [!CAUTION]",
-                "> **UNVERIFIED DIAGNOSTIC REPORT — ARTIFACT INTEGRITY CHECKS FAILED.**",
-                "> Generated via explicit `--allow-unverified` override. Results below have NOT passed",
-                "> SHA-256 / manifest provenance verification and must NOT be cited as verified benchmark outputs.",
-                "",
-            ]
-        )
+        diag_note = [
+            "> [!CAUTION]",
+            "> **UNVERIFIED DIAGNOSTIC REPORT — ARTIFACT INTEGRITY CHECKS FAILED.**",
+            "> Generated via explicit `--allow-unverified` override. Results below have NOT passed",
+            "> SHA-256 / manifest provenance verification and must NOT be cited as verified benchmark outputs.",
+        ]
+        if figures_dir is not None:
+            diag_note.append(
+                f"> Diagnostic figures were isolated in `{figures_dir.as_posix()}` to avoid overwriting formal figures."
+            )
+        diag_note.append("")
+        lines.extend(diag_note)
 
     if provenance_audit is not None:
         lines.extend(["## Provenance & Reproducibility Audit", ""])
@@ -1096,8 +1100,9 @@ def generate_all_reports_and_figures(
 
     Diagnostic Mode (`allow_unverified=True`):
     - When integrity validation fails (or manifest is missing/corrupted), writes to
-      `report_unverified.md` (and `figures_unverified/` if `figures_dir` is omitted)
-      so previously verified formal reports and figures are never overwritten.
+      `report_unverified.md` and an isolated `figures_unverified/` subdirectory — even
+      when `figures_dir` is explicitly supplied — so previously verified formal reports,
+      SVGs, and PNGs can never be overwritten.
     """
     in_path = Path(input_dir)
     if not in_path.exists():
@@ -1169,10 +1174,19 @@ def generate_all_reports_and_figures(
     exp_f = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
     exp_f2 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
 
-    if figures_dir is not None:
-        out_figs = Path(figures_dir)
+    if unverified_mode:
+        if figures_dir is not None:
+            req_figs = Path(figures_dir)
+            out_figs = req_figs / "figures_unverified"
+            logger.warning(
+                "Unverified diagnostic mode: isolating figures in %s instead of %s to protect formal figures.",
+                out_figs,
+                req_figs,
+            )
+        else:
+            out_figs = in_path / "figures_unverified"
     else:
-        out_figs = in_path / ("figures_unverified" if unverified_mode else "figures")
+        out_figs = Path(figures_dir) if figures_dir is not None else (in_path / "figures")
     out_figs.mkdir(parents=True, exist_ok=True)
 
     generated: list[Path] = []
@@ -1214,6 +1228,7 @@ def generate_all_reports_and_figures(
         exp_f=exp_f,
         exp_f2=exp_f2,
         unverified_diagnostic=unverified_mode,
+        figures_dir=out_figs,
     )
     logger.info("Generated %d figure files and report at %s", len(generated), report_path)
     return report_path, generated
