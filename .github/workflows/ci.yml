@@ -33,8 +33,8 @@ jobs:
       - name: Audit committed full_gpu artifacts (read-only)
         run: vision-bench provenance --input results/full_gpu
 
-      - name: Run cross-platform provenance & canonical LF regression tests
-        run: pytest -v tests/test_cross_platform_integrity.py
+      - name: Run cross-platform provenance, migration & script routing tests
+        run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
 
   lint-and-test:
     name: Lint & Full CPU Suite (Python ${{ matrix.python-version }})

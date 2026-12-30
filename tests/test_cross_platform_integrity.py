@@ -383,7 +383,7 @@ def test_lf_migration_preserves_data_is_idempotent_and_blocks_corrupted_files(tm
     bad_p = corrupted / "exp_alpha.json"
     bad_p.write_bytes(bad_p.read_bytes().replace(b"resnet50", b"corrupt0"))
     res_block = migrate_artifacts_to_canonical_lf(corrupted)
-    assert res_block["status"] == "aborted_unexplained_mismatch"
+    assert res_block["status"] == "aborted_preflight_failed"
     assert len(res_block["blocked_artifacts"]) == 1
     assert res_block["files_modified"] == []
 
@@ -422,3 +422,231 @@ def test_legacy_migration_and_interrupted_history_handling(tmp_path: Path) -> No
     aud = validate_suite_manifest(out)
     assert aud.is_valid is True
     assert any("Interrupted run" in w for w in aud.warnings)
+
+
+def test_validator_fault_injection_structural_and_semantic_guards(tmp_path: Path) -> None:
+    """Covers all P0-2C validator hardening checks without raw Python tracebacks."""
+    base = _make_synthetic_suite(tmp_path, write_crlf=False)
+    assert validate_suite_manifest(base).is_valid is True
+
+    # 1. Missing manifest -> structured missing_manifest error, CLI returns 2
+    empty_dir = tmp_path / "no_manifest"
+    empty_dir.mkdir()
+    aud_no = validate_suite_manifest(empty_dir)
+    assert aud_no.is_valid is False
+    assert any(i.issue_type == "missing_manifest" for i in aud_no.integrity_issues)
+    assert cli_main(["provenance", "--input", str(empty_dir)]) == 2
+
+    # 2. Empty experiments -> empty_experiments
+    s_empty = tmp_path / "empty_exps"
+    s_empty.mkdir()
+    write_json_canonical(
+        s_empty / SUITE_MANIFEST_FILENAME,
+        {"schema_version": "2.0", "updated_utc": "2026-01-01T00:00:00+00:00", "experiments": {}},
+    )
+    aud_empty = validate_suite_manifest(s_empty)
+    assert aud_empty.is_valid is False
+    assert any(i.issue_type == "empty_experiments" for i in aud_empty.integrity_issues)
+
+    # 3. Corrupted JSON in suite_manifest.json -> structured corrupted_manifest (no JSONDecodeError!)
+    s_badjson = tmp_path / "corrupt_manifest"
+    s_badjson.mkdir()
+    (s_badjson / SUITE_MANIFEST_FILENAME).write_text("{not valid json", encoding="utf-8")
+    aud_badjson = validate_suite_manifest(s_badjson)
+    assert aud_badjson.is_valid is False
+    assert any(i.issue_type == "corrupted_manifest" for i in aud_badjson.integrity_issues)
+    assert cli_main(["provenance", "--input", str(s_badjson)]) == 2
+
+    # 4. Unsupported schema_version -> invalid_schema
+    s_schema = tmp_path / "bad_schema"
+    shutil.copytree(base, s_schema)
+    ms = json.loads((s_schema / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    ms["schema_version"] = "99.0"
+    write_json_canonical(s_schema / SUITE_MANIFEST_FILENAME, ms)
+    assert any(i.issue_type == "invalid_schema" for i in validate_suite_manifest(s_schema).integrity_issues)
+
+    # 5. Manifest status='failed' while provenance status='completed' -> MUST FAIL
+    s_stat = tmp_path / "manifest_failed"
+    shutil.copytree(base, s_stat)
+    m_st = json.loads((s_stat / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    m_st["experiments"]["exp_alpha"]["status"] = "failed"
+    write_json_canonical(s_stat / SUITE_MANIFEST_FILENAME, m_st)
+    aud_st = validate_suite_manifest(s_stat)
+    assert aud_st.is_valid is False
+    assert any(i.issue_type == "invalid_run_ref" for i in aud_st.integrity_issues)
+
+    # 6. Native run_relative_path=None + deleted run copy -> MUST FAIL
+    s_null = tmp_path / "null_run_rel"
+    shutil.copytree(base, s_null)
+    m_n = json.loads((s_null / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    pv_n_p = s_null / m_n["experiments"]["exp_alpha"]["provenance_path"]
+    pv_n = json.loads(pv_n_p.read_text(encoding="utf-8"))
+    for lst in (m_n["experiments"]["exp_alpha"]["artifacts"], pv_n["artifacts"]):
+        for a in lst:
+            if a["relative_path"] == "exp_alpha.json":
+                a["run_relative_path"] = None
+    write_json_canonical(s_null / SUITE_MANIFEST_FILENAME, m_n)
+    write_json_canonical(pv_n_p, pv_n)
+    (s_null / "runs" / "20260101T000001Z_alpha_111111" / "exp_alpha.json").unlink()
+    aud_n = validate_suite_manifest(s_null)
+    assert aud_n.is_valid is False
+    assert any(i.issue_type == "inconsistent_mapping" for i in aud_n.integrity_issues)
+
+    # 7. Deleted sha256 in BOTH manifest & prov + same-length numeric tamper -> MUST FAIL
+    s_nosha = tmp_path / "no_sha"
+    shutil.copytree(base, s_nosha)
+    m_ns = json.loads((s_nosha / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    pv_ns_p = s_nosha / m_ns["experiments"]["exp_alpha"]["provenance_path"]
+    pv_ns = json.loads(pv_ns_p.read_text(encoding="utf-8"))
+    for lst in (m_ns["experiments"]["exp_alpha"]["artifacts"], pv_ns["artifacts"]):
+        for a in lst:
+            if a["relative_path"] == "exp_alpha.json":
+                del a["sha256"]
+    write_json_canonical(s_nosha / SUITE_MANIFEST_FILENAME, m_ns)
+    write_json_canonical(pv_ns_p, pv_ns)
+    ep = s_nosha / "exp_alpha.json"
+    ep.write_bytes(ep.read_bytes().replace(b"12.345", b"12.346", 1))
+    aud_ns = validate_suite_manifest(s_nosha)
+    assert aud_ns.is_valid is False
+    assert any(i.issue_type == "invalid_artifact_metadata" for i in aud_ns.integrity_issues)
+
+    # 8. Missing size_bytes -> MUST FAIL
+    s_nosz = tmp_path / "no_size"
+    shutil.copytree(base, s_nosz)
+    m_sz = json.loads((s_nosz / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    pv_sz_p = s_nosz / m_sz["experiments"]["exp_alpha"]["provenance_path"]
+    pv_sz = json.loads(pv_sz_p.read_text(encoding="utf-8"))
+    for lst in (m_sz["experiments"]["exp_alpha"]["artifacts"], pv_sz["artifacts"]):
+        for a in lst:
+            if a["relative_path"] == "exp_alpha.json":
+                del a["size_bytes"]
+    write_json_canonical(s_nosz / SUITE_MANIFEST_FILENAME, m_sz)
+    write_json_canonical(pv_sz_p, pv_sz)
+    assert any(i.issue_type == "invalid_artifact_metadata" for i in validate_suite_manifest(s_nosz).integrity_issues)
+
+    # 9. Invalid SHA-256 format -> MUST FAIL
+    s_badsha = tmp_path / "bad_sha_fmt"
+    shutil.copytree(base, s_badsha)
+    m_bs = json.loads((s_badsha / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    pv_bs_p = s_badsha / m_bs["experiments"]["exp_alpha"]["provenance_path"]
+    pv_bs = json.loads(pv_bs_p.read_text(encoding="utf-8"))
+    for lst in (m_bs["experiments"]["exp_alpha"]["artifacts"], pv_bs["artifacts"]):
+        for a in lst:
+            if a["relative_path"] == "exp_alpha.json":
+                a["sha256"] = "not-a-valid-hex-sha"
+    write_json_canonical(s_badsha / SUITE_MANIFEST_FILENAME, m_bs)
+    write_json_canonical(pv_bs_p, pv_bs)
+    assert any(i.issue_type == "invalid_artifact_metadata" for i in validate_suite_manifest(s_badsha).integrity_issues)
+
+    # 10. Modified artifact role in manifest only -> inconsistent_mapping
+    s_role = tmp_path / "bad_role"
+    shutil.copytree(base, s_role)
+    m_rl = json.loads((s_role / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    for a in m_rl["experiments"]["exp_alpha"]["artifacts"]:
+        if a["relative_path"] == "exp_alpha.csv":
+            a["role"] = "tampered_role"
+    write_json_canonical(s_role / SUITE_MANIFEST_FILENAME, m_rl)
+    assert any(i.issue_type == "inconsistent_mapping" for i in validate_suite_manifest(s_role).integrity_issues)
+
+    # 11. Duplicate artifact entry -> duplicate_artifact
+    s_dup = tmp_path / "dup_art"
+    shutil.copytree(base, s_dup)
+    m_dp = json.loads((s_dup / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    pv_dp_p = s_dup / m_dp["experiments"]["exp_alpha"]["provenance_path"]
+    pv_dp = json.loads(pv_dp_p.read_text(encoding="utf-8"))
+    m_dp["experiments"]["exp_alpha"]["artifacts"].append(dict(m_dp["experiments"]["exp_alpha"]["artifacts"][2]))
+    pv_dp["artifacts"].append(dict(pv_dp["artifacts"][2]))
+    write_json_canonical(s_dup / SUITE_MANIFEST_FILENAME, m_dp)
+    write_json_canonical(pv_dp_p, pv_dp)
+    assert any(i.issue_type == "duplicate_artifact" for i in validate_suite_manifest(s_dup).integrity_issues)
+
+    # 12. primary_artifact pointing to CSV instead of raw_json -> inconsistent_mapping
+    s_csvp = tmp_path / "primary_csv"
+    shutil.copytree(base, s_csvp)
+    m_cp = json.loads((s_csvp / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    m_cp["experiments"]["exp_alpha"]["primary_artifact"] = "exp_alpha.csv"
+    write_json_canonical(s_csvp / SUITE_MANIFEST_FILENAME, m_cp)
+    assert any(i.issue_type == "inconsistent_mapping" for i in validate_suite_manifest(s_csvp).integrity_issues)
+
+    # 13. Corrupted per-run provenance JSON -> structured corrupted_provenance
+    s_badpv = tmp_path / "corrupt_prov"
+    shutil.copytree(base, s_badpv)
+    (s_badpv / "runs" / "20260101T000001Z_alpha_111111" / "provenance.json").write_text(
+        "{broken", encoding="utf-8"
+    )
+    assert any(i.issue_type == "corrupted_provenance" for i in validate_suite_manifest(s_badpv).integrity_issues)
+
+
+def test_two_phase_migration_zero_partial_writes_on_preflight_failure_and_rollback_on_io_error(
+    tmp_path: Path,
+) -> None:
+    """Covers P1-2: preflight failures leave entire directory byte-identical; commit errors roll back."""
+    import vision_bench.provenance as prov_mod
+
+    def _fresh_crlf(name: str) -> Path:
+        return _make_synthetic_suite(tmp_path / name, write_crlf=True)
+
+    # Case 1: Last experiment's (exp_beta) per-run copy corrupted -> exp_alpha MUST NOT be touched!
+    s1 = _fresh_crlf("last_run_copy_corrupt")
+    rc_beta = s1 / "runs" / "20260101T000002Z_beta_222222" / "exp_beta.json"
+    rc_beta.write_bytes(rc_beta.read_bytes().replace(b"resnet50", b"corrupt0"))
+    before1 = _snapshot_tree(s1)
+    r1 = migrate_artifacts_to_canonical_lf(s1)
+    assert r1["status"] == "aborted_preflight_failed"
+    assert r1["files_modified"] == [] and r1["migrated_count"] == 0
+    assert _snapshot_tree(s1) == before1
+
+    # Case 2: Missing per-run copy -> zero files modified
+    s2 = _fresh_crlf("missing_run_copy")
+    (s2 / "runs" / "20260101T000002Z_beta_222222" / "exp_beta.csv").unlink()
+    before2 = _snapshot_tree(s2)
+    r2 = migrate_artifacts_to_canonical_lf(s2)
+    assert r2["status"] == "aborted_preflight_failed"
+    assert r2["files_modified"] == [] and r2["migrated_count"] == 0
+    assert _snapshot_tree(s2) == before2
+
+    # Case 3: Missing provenance.json -> zero files modified
+    s3 = _fresh_crlf("missing_prov")
+    (s3 / "runs" / "20260101T000002Z_beta_222222" / "provenance.json").unlink()
+    before3 = _snapshot_tree(s3)
+    r3 = migrate_artifacts_to_canonical_lf(s3)
+    assert r3["status"] == "aborted_preflight_failed"
+    assert r3["files_modified"] == [] and r3["migrated_count"] == 0
+    assert _snapshot_tree(s3) == before3
+
+    # Case 4: Inconsistent manifest vs provenance mapping -> zero files modified
+    s4 = _fresh_crlf("inconsistent_map")
+    m4 = json.loads((s4 / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    m4["experiments"]["exp_beta"]["artifacts"][0]["role"] = "wrong_role"
+    write_json_canonical(s4 / SUITE_MANIFEST_FILENAME, m4)
+    before4 = _snapshot_tree(s4)
+    r4 = migrate_artifacts_to_canonical_lf(s4)
+    assert r4["status"] == "aborted_preflight_failed"
+    assert r4["files_modified"] == [] and r4["migrated_count"] == 0
+    assert _snapshot_tree(s4) == before4
+
+    # Case 5: Simulated OSError mid-Phase-2 commit -> rollback restores ALL earlier written files!
+    s5 = _fresh_crlf("io_error_rollback")
+    before5 = _snapshot_tree(s5)
+    real_write = prov_mod.write_bytes_canonical
+    call_counter = {"n": 0}
+
+    def _flaky_write(path: Path, data: bytes, *, atomic: bool = False) -> Path:
+        call_counter["n"] += 1
+        if call_counter["n"] == 4:
+            raise OSError("Simulated disk failure mid-commit")
+        return real_write(path, data, atomic=atomic)
+
+    orig_attr = prov_mod.write_bytes_canonical
+    prov_mod.write_bytes_canonical = _flaky_write  # type: ignore[assignment]
+    try:
+        try:
+            migrate_artifacts_to_canonical_lf(s5)
+            raise AssertionError("Expected OSError during flaky commit")
+        except OSError as exc:
+            assert "Simulated disk failure" in str(exc)
+    finally:
+        prov_mod.write_bytes_canonical = orig_attr  # type: ignore[assignment]
+
+    # Every file written before the 4th call must be restored cleanly to exact pre-migration bytes!
+    assert _snapshot_tree(s5) == before5

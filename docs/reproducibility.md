@@ -67,12 +67,12 @@ Both `scripts/run_all_gpu.sh` (Linux/macOS Bash) and `scripts/run_all_gpu.ps1` (
 # Preview exact commands without executing
 bash scripts/run_all_gpu.sh --dry-run
 
-# Run selected experiments into an isolated output directory (preserves results/full_gpu/)
-bash scripts/run_all_gpu.sh --only doctor,e,f2,provenance,report --output-dir results/custom_gpu
+# Run selected experiments into an isolated output & data directory (preserves results/full_gpu/)
+bash scripts/run_all_gpu.sh --only doctor,e,f2,provenance,report --output-dir results/custom_gpu --data-dir data
 
 # Windows PowerShell equivalent
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -DryRun
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Only doctor,e,f2,provenance,report -OutputDir results/custom_gpu
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Only doctor,e,f2,provenance,report -OutputDir results/custom_gpu -DataDir data
 ```
 
 ---
@@ -85,7 +85,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Onl
 | **Run ID** | Unique per-execution identifier (`<UTC>_<short>_<hex6>`, e.g. `20261229T151757Z_eprofiling_f1295b`, or `legacy_<experiment>` for pre-v2 migrated records). Isolated per-run snapshots live under `runs/<run_id>/`. |
 | **Artifact Checksums & Sizes** | Every registered JSON/CSV artifact records exact byte length (`size_bytes`) and `sha256` digest in both `runs/<run_id>/provenance.json` and `suite_manifest.json`. Active per-run copies (`runs/<run_id>/<file>`) are verified to match top-level files byte-for-byte. |
 | **Canonical Text Serialization** | All text outputs (JSON, CSV, Markdown reports, manifests, environment snapshots, resolved configs) are written through `vision_bench.io_utils` in **UTF-8 with explicit LF (`\n`) line endings**. Repository `.gitattributes` enforces `text eol=lf` on all text artifacts and `binary` on PNG/model/archive files so Windows and Linux checkouts yield identical bytes regardless of `core.autocrlf`. |
-| **Historical Result Migration** | Pre-v2 results (Experiments A–D) were migrated into `suite_manifest.json` with unverified historical metadata explicitly tagged `legacy_unknown` (`provenance_origin: "migrated_legacy"`). Historical Windows CRLF bytes in `results/full_gpu/` were normalized to canonical LF via idempotent migration while preserving every JSON value, CSV cell, historical timestamp, `legacy_unknown` field, `git_dirty` flag, and superseded run record (`runs/legacy_exp_e_profiling/`) untouched, with pre-migration CRLF digests archived under `canonical_lf_migration`. |
+| **Cache-Independent COCO Sampling** | Raw COCO 2017 annotations (`instances_val2017.json`) and downloaded images (`images/`) are decoupled from experiment sample selection. New runs use deterministic protocol `coco_val2017_deterministic_v2` (computed directly from annotations, `seed`, `min_boxes_per_image`, and `max_boxes_per_image` with a v2 fingerprint over ordered image IDs and box coordinates) rather than inheriting prior cache prefixes. The exact historical 50-image / 505-region Experiment F2 sample list (`b6c0fc46eada2944`) is preserved as a public frozen manifest at `configs/manifests/coco_val2017_f2_historical_50images.json`. |
+| **Historical Result Migration** | Pre-v2 results (Experiments A–D) were migrated into `suite_manifest.json` with unverified historical metadata explicitly tagged `legacy_unknown` (`provenance_origin: "migrated_legacy"`). Historical Windows CRLF bytes in `results/full_gpu/` were normalized to canonical LF via two-phase preflight-then-commit migration while preserving every JSON value, CSV cell, historical timestamp, `legacy_unknown` field, `git_dirty` flag, and superseded run record (`runs/legacy_exp_e_profiling/`) untouched, with pre-migration CRLF digests archived under `canonical_lf_migration`. |
 
 ---
 
@@ -101,12 +102,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Onl
 `vision-bench provenance` and `vision-bench report` strictly separate **blocking integrity errors** from **informational historical warnings**:
 
 - **Integrity Errors (block formal report generation by default; exit code `2`)**:
-  - Missing active artifact or per-run copy
-  - SHA-256 checksum mismatch (including single-byte edits or CRLF/LF corruption)
-  - Recorded `size_bytes` mismatch
-  - Inconsistent artifact mapping between `suite_manifest.json` and `runs/<run_id>/provenance.json`
-  - Invalid active run reference (`run_id` / `experiment_name` mismatch or non-`completed` active status)
-  - *Diagnostic override*: `vision-bench report --input <dir> --allow-unverified` forces generation of an explicitly stamped **`UNVERIFIED DIAGNOSTIC REPORT`** for debugging only.
+  - Missing or corrupted `suite_manifest.json` / `provenance.json`, unsupported `schema_version`, or empty `experiments`
+  - Missing active artifact or missing required native per-run copy (`runs/<run_id>/<file>`)
+  - SHA-256 checksum mismatch (including single-byte edits or CRLF/LF corruption) or missing/invalid SHA-256 format
+  - Recorded `size_bytes` mismatch or missing/invalid `size_bytes`
+  - Inconsistent 5-field artifact mapping (`role`, `relative_path`, `run_relative_path`, `size_bytes`, `sha256`) between `suite_manifest.json` and `runs/<run_id>/provenance.json`, duplicate paths, or `primary_artifact` not pointing to a registered `raw_json`
+  - Invalid active run reference (`run_id` / `experiment_name` mismatch or non-`completed` status in either manifest or provenance)
+  - *Formal report isolation*: Formal reports (`report.md`) read **strictly** from verified, active, `completed` `primary_artifact` entries in `suite_manifest.json` and never silently ingest unregistered or orphan directory JSONs.
+  - *Diagnostic override*: `vision-bench report --input <dir> --allow-unverified` writes to **`report_unverified.md`** (and `figures_unverified/` by default) stamped with an **`UNVERIFIED DIAGNOSTIC REPORT`** banner so verified formal reports and figures are never overwritten.
 - **Historical & Environmental Warnings (surfaced in audit output and `report.md`; do NOT invalidate verified artifacts)**:
   - `migrated_legacy`: pre-v2 artifact whose original Git SHA or overwritten timestamp is honestly labeled `legacy_unknown`.
   - `git_dirty`: experiment run executed while uncommitted files existed in the working tree.

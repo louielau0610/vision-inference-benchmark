@@ -329,7 +329,8 @@ def test_report_refuses_corrupted_artifacts_by_default_and_allows_explicit_diagn
     assert "Artifact integrity validation failed" in captured.err
     assert not (out_dir / "report.md").exists()
 
-    # Explicit --allow-unverified generates a clearly stamped diagnostic report
+    # Explicit --allow-unverified generates a clearly stamped diagnostic report in report_unverified.md
+    # without creating/overwriting verified formal report.md!
     code_diag = cli_main(
         [
             "report",
@@ -341,9 +342,89 @@ def test_report_refuses_corrupted_artifacts_by_default_and_allows_explicit_diagn
         ]
     )
     assert code_diag == 0
-    diag_text = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert not (out_dir / "report.md").exists()
+    assert (out_dir / "report_unverified.md").exists()
+    diag_text = (out_dir / "report_unverified.md").read_text(encoding="utf-8")
     assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_text
     assert "Integrity Valid**: False" in diag_text
+
+
+def test_formal_report_excludes_unregistered_and_orphan_experiment_artifacts(tmp_path: Path) -> None:
+    """Covers P0-2A & B: unregistered/tampered JSONs and orphan runs/ files NEVER leak into formal reports."""
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    suite = tmp_path / "partial_full_gpu"
+    shutil.copytree(repo_root / "results" / "full_gpu", suite)
+
+    # 1. Remove exp_f from suite_manifest.json while leaving & tampering exp_f_adaptive_precision.json on disk
+    m = json.loads((suite / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    del m["experiments"]["exp_f_adaptive_precision"]
+    # Also remove exp_c from manifest and delete top-level exp_c, leaving an orphan under runs/old_orphan/
+    del m["experiments"]["exp_c_region_batching"]
+    (suite / "exp_c_region_batching.json").unlink()
+    orphan_dir = suite / "runs" / "old_orphan_exp_c"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(repo_root / "results" / "full_gpu" / "exp_c_region_batching.json", orphan_dir / "exp_c_region_batching.json")
+    write_text_canonical(suite / SUITE_MANIFEST_FILENAME, json.dumps(m, indent=2) + "\n")
+
+    f_json = suite / "exp_f_adaptive_precision.json"
+    f_obj = json.loads(f_json.read_text(encoding="utf-8"))
+    f_obj["data_reuse_disclosure"] = "TAMPERED_UNREGISTERED_SENTINEL_12345"
+    write_text_canonical(f_json, json.dumps(f_obj, indent=2) + "\n")
+
+    # 2. Generate formal report on this valid partial suite (5 registered experiments: A, B, D, E, F2)
+    figs_dir = tmp_path / "formal_figs"
+    report_path, generated = generate_all_reports_and_figures(suite, figures_dir=figs_dir)
+    assert report_path.name == "report.md"
+    rep_txt = report_path.read_text(encoding="utf-8")
+
+    # Must warn about unregistered exp_f_adaptive_precision.json and STRICTLY exclude both Exp F and orphan Exp C!
+    assert "Unregistered experiment artifact" in rep_txt
+    assert "exp_f_adaptive_precision.json" in rep_txt
+    assert "TAMPERED_UNREGISTERED_SENTINEL_12345" not in rep_txt
+    assert "## Experiment F —" not in rep_txt
+    assert "## Experiment C —" not in rep_txt
+    # Valid registered experiments (e.g. A, E, F2) MUST be present!
+    assert "## Experiment E —" in rep_txt
+    assert "## Experiment F2 —" in rep_txt
+
+    fig_names = {p.name for p in generated}
+    assert "fig9_profiling_ab.png" in fig_names
+    assert "fig15_region_workload_scaling.png" in fig_names
+    # No Experiment F or orphan Experiment C figures generated!
+    assert "fig6_region_batching.png" not in fig_names
+    assert not any(n.startswith(("fig10_", "fig11_", "fig12_", "fig13_", "fig14_")) for n in fig_names)
+
+    # 3. Diagnostic mode on a corrupted directory MUST NOT overwrite the verified formal report.md!
+    verified_report_bytes = report_path.read_bytes()
+    (suite / "exp_e_profiling.json").write_bytes((suite / "exp_e_profiling.json").read_bytes() + b" ")
+    diag_path, _ = generate_all_reports_and_figures(suite, allow_unverified=True)
+    assert diag_path.name == "report_unverified.md"
+    assert (suite / "figures_unverified").exists()
+    assert report_path.read_bytes() == verified_report_bytes
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_path.read_text(encoding="utf-8")
+
+
+def test_formal_report_rejects_missing_or_empty_manifest(tmp_path: Path) -> None:
+    # Missing manifest -> formal report fails fast!
+    d_miss = tmp_path / "no_manifest"
+    d_miss.mkdir()
+    write_text_canonical(d_miss / "exp_a_batch_scaling.json", '{"experiment": "exp_a_batch_scaling", "records": []}\n')
+    with pytest.raises(ProvenanceIntegrityError):
+        generate_all_reports_and_figures(d_miss)
+    assert not (d_miss / "report.md").exists()
+
+    # Empty experiments -> formal report fails fast!
+    d_empty = tmp_path / "empty_manifest"
+    d_empty.mkdir()
+    write_text_canonical(
+        d_empty / SUITE_MANIFEST_FILENAME,
+        '{"schema_version": "2.0", "updated_utc": "2026-01-01T00:00:00+00:00", "experiments": {}}\n',
+    )
+    with pytest.raises(ProvenanceIntegrityError):
+        generate_all_reports_and_figures(d_empty)
+    assert not (d_empty / "report.md").exists()
 
 
 def test_historical_legacy_warnings_do_not_block_formal_report(tmp_path: Path) -> None:
