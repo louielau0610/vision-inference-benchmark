@@ -13,6 +13,7 @@ import numpy as np
 from vision_bench.logging_utils import get_logger
 from vision_bench.telemetry.backends import TelemetryBackend
 from vision_bench.telemetry.schema import (
+    TelemetryCompletenessAudit,
     TelemetrySample,
     TelemetrySessionSummary,
     TelemetryWindowSummary,
@@ -214,22 +215,55 @@ class TelemetryCollector:
         *,
         allow_nearest_fallback: bool = True,
     ) -> TelemetryWindowSummary:
-        """Align telemetry samples to a [start_mono, end_mono] execution interval."""
+        """Align telemetry samples to a [start_mono, end_mono] execution interval.
+
+        Explicitly distinguishes simple sample presence (`has_in_window_sample` / `coverage_ok`)
+        from actual coverage depth (`sample_coverage_ratio`, `temporal_span_coverage_ratio`,
+        `max_internal_gap_ms`, and `coverage_quality`).
+        """
         with self._lock:
             all_samples = list(self._samples)
 
+        duration_s = max(0.0, end_mono - start_mono)
+        duration_ms = duration_s * 1000.0
+        expected_samples = max(1.0, duration_ms / self.interval_ms) if duration_ms > 0 else 1.0
+
         in_win = [s for s in all_samples if start_mono <= s.monotonic_ts <= end_mono]
         used_fallback = False
-        coverage_ok = len(in_win) > 0
+        has_in_window = len(in_win) > 0
+        coverage_ok = has_in_window
 
         if not in_win and allow_nearest_fallback and all_samples:
             mid = 0.5 * (start_mono + end_mono)
             nearest = min(all_samples, key=lambda s: abs(s.monotonic_ts - mid))
-            # Only use nearest sample if within 2x sampling interval of window boundary
+            # Only use nearest sample if within 2.5x sampling interval of window boundary
             dist_ms = min(abs(nearest.monotonic_ts - start_mono), abs(nearest.monotonic_ts - end_mono)) * 1000.0
             if dist_ms <= max(250.0, 2.5 * self.interval_ms):
                 in_win = [nearest]
                 used_fallback = True
+
+        n_in_win = len(in_win) if has_in_window else 0
+        sample_cov_ratio = min(1.0, n_in_win / expected_samples) if has_in_window else 0.0
+        temporal_span_ratio = 0.0
+        max_internal_gap_ms: float | None = None
+        if has_in_window:
+            win_ts = sorted(s.monotonic_ts for s in in_win)
+            if len(win_ts) >= 2 and duration_s > 1e-9:
+                temporal_span_ratio = min(1.0, max(0.0, (win_ts[-1] - win_ts[0]) / duration_s))
+            elif len(win_ts) == 1 and duration_ms <= self.interval_ms:
+                temporal_span_ratio = 1.0
+            boundaries = [start_mono, *win_ts, end_mono]
+            gaps_ms = [max(0.0, (boundaries[i + 1] - boundaries[i]) * 1000.0) for i in range(len(boundaries) - 1)]
+            max_internal_gap_ms = float(max(gaps_ms)) if gaps_ms else None
+
+        if has_in_window and sample_cov_ratio >= 0.70:
+            cov_quality = "full"
+        elif has_in_window:
+            cov_quality = "partial"
+        elif used_fallback:
+            cov_quality = "nearest_fallback_only"
+        else:
+            cov_quality = "missing"
 
         pstates = sorted({s.pstate for s in in_win if s.pstate is not None})
         reasons: set[str] = set()
@@ -240,10 +274,16 @@ class TelemetryCollector:
         return TelemetryWindowSummary(
             start_mono=start_mono,
             end_mono=end_mono,
-            duration_ms=max(0.0, (end_mono - start_mono) * 1000.0),
-            num_samples=len(in_win) if coverage_ok else 0,
+            duration_ms=duration_ms,
+            num_samples=n_in_win,
             used_nearest_fallback=used_fallback,
             coverage_ok=coverage_ok,
+            has_in_window_sample=has_in_window,
+            expected_samples=round(expected_samples, 3),
+            sample_coverage_ratio=round(sample_cov_ratio, 4),
+            temporal_span_coverage_ratio=round(temporal_span_ratio, 4),
+            max_internal_gap_ms=round(max_internal_gap_ms, 3) if max_internal_gap_ms is not None else None,
+            coverage_quality=cov_quality,
             sm_clock_mhz_mean=_safe_mean([s.sm_clock_mhz for s in in_win]),
             sm_clock_mhz_min=_safe_min([s.sm_clock_mhz for s in in_win]),
             sm_clock_mhz_max=_safe_max([s.sm_clock_mhz for s in in_win]),
@@ -267,3 +307,72 @@ class TelemetryCollector:
             pstates_observed=pstates,
             clock_event_reasons_observed=sorted(reasons),
         )
+
+
+def audit_telemetry_completeness(
+    session_summary: TelemetrySessionSummary | dict[str, Any] | None,
+    window_summaries: list[TelemetryWindowSummary | dict[str, Any]] | None = None,
+) -> TelemetryCompletenessAudit:
+    """Compute structured telemetry completeness diagnostics for a capture session."""
+    if session_summary is None:
+        return TelemetryCompletenessAudit(
+            expected_sample_count=0.0,
+            actual_sample_count=0,
+            effective_sampling_hz=0.0,
+            max_gap_ms=None,
+            num_windows_evaluated=len(window_summaries or []),
+            window_presence_ratio=None,
+            mean_sample_coverage_ratio=None,
+            mean_temporal_span_coverage_ratio=None,
+            nearest_fallback_usage_count=0,
+            unavailable_hardware_fields={"telemetry": "disabled_or_unavailable"},
+        )
+
+    s_dict = session_summary if isinstance(session_summary, dict) else session_summary.to_dict()
+    duration_s = float(s_dict.get("duration_s", 0.0) or 0.0)
+    interval_ms = float(s_dict.get("requested_interval_ms", 100.0) or 100.0)
+    expected_n = max(1.0, (duration_s * 1000.0) / interval_ms + 1.0) if duration_s > 0 else 1.0
+    actual_n = int(s_dict.get("num_samples", 0) or 0)
+    eff_hz = float(s_dict.get("effective_hz", 0.0) or 0.0)
+    max_gap = s_dict.get("max_gap_ms")
+
+    unavailable: dict[str, str] = {}
+    for fname, finfo in sorted((s_dict.get("field_support") or {}).items()):
+        if isinstance(finfo, dict) and not finfo.get("supported", True):
+            unavailable[fname] = str(finfo.get("reason") or finfo.get("status") or "unsupported")
+
+    wins = [w if isinstance(w, dict) else w.to_dict() for w in (window_summaries or []) if w is not None]
+    if wins:
+        pres_cnt = sum(1 for w in wins if w.get("has_in_window_sample", w.get("coverage_ok", False)))
+        fb_cnt = sum(1 for w in wins if w.get("used_nearest_fallback", False))
+        cov_ratios = [
+            float(w["sample_coverage_ratio"])
+            for w in wins
+            if w.get("sample_coverage_ratio") is not None
+        ]
+        span_ratios = [
+            float(w["temporal_span_coverage_ratio"])
+            for w in wins
+            if w.get("temporal_span_coverage_ratio") is not None
+        ]
+        win_pres_ratio: float | None = round(pres_cnt / len(wins), 4)
+        mean_cov_ratio: float | None = round(float(np.mean(cov_ratios)), 4) if cov_ratios else None
+        mean_span_ratio: float | None = round(float(np.mean(span_ratios)), 4) if span_ratios else None
+    else:
+        win_pres_ratio = None
+        mean_cov_ratio = None
+        mean_span_ratio = None
+        fb_cnt = 0
+
+    return TelemetryCompletenessAudit(
+        expected_sample_count=round(expected_n, 2),
+        actual_sample_count=actual_n,
+        effective_sampling_hz=round(eff_hz, 3),
+        max_gap_ms=round(float(max_gap), 3) if max_gap is not None else None,
+        num_windows_evaluated=len(wins),
+        window_presence_ratio=win_pres_ratio,
+        mean_sample_coverage_ratio=mean_cov_ratio,
+        mean_temporal_span_coverage_ratio=mean_span_ratio,
+        nearest_fallback_usage_count=fb_cnt,
+        unavailable_hardware_fields=unavailable,
+    )

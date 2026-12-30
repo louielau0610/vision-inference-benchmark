@@ -13,6 +13,7 @@ import pandas as pd
 from vision_bench.io_utils import write_text_canonical
 from vision_bench.logging_utils import get_logger
 from vision_bench.provenance import (
+    IntegrityIssue,
     ProvenanceIntegrityError,
     ProvenanceValidationReport,
     load_suite_manifest,
@@ -31,6 +32,7 @@ from vision_bench.visualization.stability_plots import (
     plot_adaptive_controlled_reeval,
     plot_fp32_baseline_contexts,
     plot_gpu_telemetry_timeline,
+    plot_isolated_residency_ablation,
     plot_order_and_cross_session,
     plot_timing_methodology_comparison,
 )
@@ -827,8 +829,11 @@ def _write_markdown_report(
     exp_f: dict[str, Any] | None = None,
     exp_f2: dict[str, Any] | None = None,
     exp_g: dict[str, Any] | None = None,
+    exp_g6: dict[str, Any] | None = None,
     unverified_diagnostic: bool = False,
     figures_dir: Path | None = None,
+    primary_manifest_exps: dict[str, Any] | None = None,
+    historical_provenance: dict[str, Any] | None = None,
 ) -> Path:
     """Generate a traceable Markdown summary report from raw JSON results."""
     lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
@@ -856,15 +861,45 @@ def _write_markdown_report(
         )
         if provenance_audit.experiment_summaries:
             lines.append("")
-            lines.append("| Experiment | Run ID | Origin | Device | Seed | Git Commit | Dirty | Timestamp (UTC) |")
-            lines.append("|---|---|---|---|---:|---|---|---|")
+            lines.append("| Experiment | Run ID | Origin | Device | Seed | Git Commit | Dirty | Primary Artifact SHA-256 | Timestamp (UTC) |")
+            lines.append("|---|---|---|---|---:|---|---|---|---|")
             for ename, s in sorted(provenance_audit.experiment_summaries.items()):
                 commit_disp = str(s.get("git_commit") or "unknown")[:12]
+                prim_sha = "—"
+                if primary_manifest_exps and isinstance(primary_manifest_exps.get(ename), dict):
+                    entry = primary_manifest_exps[ename]
+                    prim_rel = entry.get("primary_artifact")
+                    for art in entry.get("artifacts", []):
+                        if isinstance(art, dict) and art.get("relative_path") == prim_rel and art.get("sha256"):
+                            prim_sha = f"`{str(art['sha256'])[:16]}...`"
+                            break
                 lines.append(
                     f"| {ename} | `{s.get('run_id')}` | {s.get('provenance_origin')} | "
                     f"{s.get('device')} | {s.get('seed')} | `{commit_disp}` | "
-                    f"{s.get('git_dirty')} | {s.get('timestamp_utc')} |"
+                    f"{s.get('git_dirty')} | {prim_sha} | {s.get('timestamp_utc')} |"
                 )
+        if historical_provenance is not None:
+            lines.extend(["", "### External Historical Reference Provenance", ""])
+            h_status = historical_provenance.get("status", "not_provided")
+            lines.append(f"- **Historical Reference Status**: `{h_status}`")
+            if historical_provenance.get("source_dir"):
+                lines.append(f"- **Historical Source Directory**: `{historical_provenance['source_dir']}`")
+            if h_status == "verified":
+                lines.append(
+                    f"- **Historical Integrity Valid**: {historical_provenance.get('integrity_valid')} | "
+                    f"**Artifacts Verified**: {historical_provenance.get('artifacts_verified')}/{historical_provenance.get('artifacts_checked')}"
+                )
+                lines.append(
+                    f"- **Referenced Experiment F Run ID**: `{historical_provenance.get('run_id')}` | "
+                    f"**Artifact**: `{historical_provenance.get('primary_artifact')}` | "
+                    f"**SHA-256**: `{historical_provenance.get('sha256')}`"
+                )
+            elif historical_provenance.get("note"):
+                lines.append(f"- **Note**: {historical_provenance['note']}")
+            for hw in historical_provenance.get("warnings", []):
+                lines.append(f"- **Historical Warning**: {hw}")
+            for he in historical_provenance.get("errors", []):
+                lines.append(f"- **Historical Error (omitted from plots)**: {he}")
         if provenance_audit.warnings:
             lines.append("")
             lines.append("### Provenance Warnings")
@@ -1127,13 +1162,59 @@ def _write_markdown_report(
                 lp = rd["low_precision"]
                 tau = rd["margin_threshold"]
                 ps = rd["policy_summaries"]
+                sp_ci = rd.get("adaptive_speedup_ci95")
+                sp_str = (
+                    f"{rd['adaptive_speedup_vs_matched_fp32']:.3f}× `[{sp_ci[0]:.3f}, {sp_ci[1]:.3f}]`"
+                    if isinstance(sp_ci, list) and len(sp_ci) == 2
+                    else f"{rd['adaptive_speedup_vs_matched_fp32']:.3f}×"
+                )
                 lines.append(
                     f"| `{rm}` | {ps['strict_fp32']['mean']:.2f} | {ps[f'static_{lp}']['mean']:.2f} | "
                     f"{ps[f'adaptive_{lp}_margin_{tau:g}']['mean']:.2f} | "
-                    f"{rd['static_speedup_vs_matched_fp32']:.2f}× | {rd['adaptive_speedup_vs_matched_fp32']:.2f}× | "
+                    f"{rd['static_speedup_vs_matched_fp32']:.3f}× | {sp_str} | "
                     f"{rd['adaptive_overhead_vs_static_pct']:+.2f}% |"
                 )
             lines.append("")
+
+    if exp_g6:
+        lines.extend(["## Experiment G6 — Isolated-Process Memory Residency Ablation", ""])
+        lines.append(
+            f"- **Model**: `{exp_g6.get('model')}` B={exp_g6.get('batch_size')} | "
+            f"**Timing Subset Fingerprint**: `{exp_g6.get('timing_subset_fingerprint')}` | "
+            f"**Independent Balanced Blocks**: {exp_g6.get('num_blocks')} | "
+            f"**Trials/Process**: {exp_g6.get('trials_per_process')} | "
+            f"**Unique OS PIDs**: {len(set(exp_g6.get('pids', [])))}"
+        )
+        lines.append(
+            "- **Primary Independent Unit**: Isolated OS subprocess (one process per `(block, condition)`). "
+            "Within-process trials are reported separately and are not treated as independent processes."
+        )
+        lines.append("")
+        lines.append(
+            "| Condition | Processes | Process Mean (ms) | Between-Proc SD (ms) | Within-Proc SD (ms) | Post-Residency Alloc (MiB) | Peak Alloc (MiB) | Peak Reserved (MiB) | NVML Used Max (MiB) | Max Logit Diff |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        psums = exp_g6.get("process_level_summaries", {})
+        msums = exp_g6.get("memory_lifecycle_summary", {})
+        par = exp_g6.get("parity_summary", {})
+        for cond in sorted(psums.keys()):
+            ps = psums[cond]
+            ms = msums.get(cond, {})
+            pv = par.get(cond, {})
+            nvml_s = (
+                f"{ms['during_timed_nvml_used_mb_max']:.1f}"
+                if ms.get("during_timed_nvml_used_mb_max") is not None
+                else "N/A"
+            )
+            lines.append(
+                f"| `{cond}` | {ps.get('num_processes', '?')} | {ps.get('process_mean_ms', 0.0):.2f} | "
+                f"{ps.get('between_process_std_ms', 0.0):.2f} | {ps.get('within_process_std_ms', 0.0):.2f} | "
+                f"{ms.get('after_extra_residency_allocated_mb_mean', 0.0):.1f} | "
+                f"{ms.get('during_timed_peak_allocated_mb_mean', 0.0):.1f} | "
+                f"{ms.get('during_timed_peak_reserved_mb_mean', 0.0):.1f} | {nvml_s} | "
+                f"{pv.get('max_abs_logit_diff', 0.0):.2e} |"
+            )
+        lines.append("")
 
     if figures:
         lines.extend(["## Generated Figures", ""])
@@ -1147,10 +1228,176 @@ def _write_markdown_report(
     return report_path
 
 
+def _extract_historical_fp32_from_exp_f(
+    exp_f_payload: dict[str, Any],
+    *,
+    model: str,
+    batch_size: int,
+) -> dict[str, list[float]] | None:
+    cand_hist: dict[str, list[float]] = {}
+    for rec in exp_f_payload.get("online_systems_benchmark", []):
+        if (
+            rec.get("model") == model
+            and rec.get("batch_size") == batch_size
+            and rec.get("policy_name") == "fp32_only"
+            and rec.get("raw_trial_total_ms")
+        ):
+            cand_hist[str(rec["low_precision"])] = [float(x) for x in rec["raw_trial_total_ms"]]
+    return cand_hist or None
+
+
+def _load_verified_historical_exp_f(
+    historical_results_dir: Path,
+    *,
+    model: str,
+    batch_size: int,
+    allow_unverified: bool,
+) -> tuple[dict[str, list[float]] | None, dict[str, Any]]:
+    """Strictly verify an explicitly provided historical results directory before reading Experiment F.
+
+    Never reads from implicit CWD paths and NEVER returns unverified historical data for plotting.
+    In formal mode (`allow_unverified=False`), raises ProvenanceIntegrityError on any validation failure.
+    In diagnostic mode (`allow_unverified=True`), omits invalid historical data and records structured errors.
+    """
+    hist_dir = Path(historical_results_dir)
+    if not hist_dir.exists() or not hist_dir.is_dir():
+        err_msg = f"Explicit historical results directory not found: {hist_dir}"
+        issue = IntegrityIssue(
+            experiment="exp_f_adaptive_precision",
+            artifact_path=str(hist_dir),
+            issue_type="missing_historical_results_dir",
+            expected="existing verified results directory containing suite_manifest.json",
+            actual="directory does not exist",
+            recovery_action="Provide a valid --historical-results-dir or omit it to generate a standalone Experiment G report.",
+            detail=err_msg,
+        )
+        rep = ProvenanceValidationReport(
+            results_dir=str(hist_dir),
+            has_suite_manifest=False,
+            is_valid=False,
+            errors=[err_msg],
+            integrity_issues=[issue],
+        )
+        if not allow_unverified:
+            raise ProvenanceIntegrityError(rep)
+        return None, {
+            "status": "omitted_unverified",
+            "source_dir": str(hist_dir),
+            "integrity_valid": False,
+            "errors": [err_msg],
+            "note": "Explicit historical results directory was missing; unverified historical comparison omitted.",
+        }
+
+    hist_audit = validate_suite_manifest(hist_dir)
+    if not (hist_audit.has_suite_manifest and hist_audit.is_valid):
+        if not allow_unverified:
+            raise ProvenanceIntegrityError(hist_audit)
+        return None, {
+            "status": "omitted_unverified",
+            "source_dir": str(hist_dir),
+            "integrity_valid": False,
+            "artifacts_verified": hist_audit.artifacts_verified,
+            "artifacts_checked": hist_audit.artifacts_checked,
+            "errors": list(hist_audit.errors),
+            "warnings": list(hist_audit.warnings),
+            "note": "Historical results directory failed provenance validation; unverified historical comparison omitted from figures.",
+        }
+
+    hist_manifest = load_suite_manifest(hist_dir)
+    entry = hist_manifest.get("experiments", {}).get("exp_f_adaptive_precision")
+    if not isinstance(entry, dict) or entry.get("status") != "completed":
+        err_msg = (
+            f"Verified historical directory '{hist_dir}' does not contain an active completed "
+            "'exp_f_adaptive_precision' entry in suite_manifest.json."
+        )
+        issue = IntegrityIssue(
+            experiment="exp_f_adaptive_precision",
+            artifact_path=str(hist_dir / "suite_manifest.json"),
+            issue_type="missing_historical_experiment_f",
+            expected="active completed exp_f_adaptive_precision entry in suite_manifest.json",
+            actual="missing or non-completed",
+            recovery_action="Verify that exp_f_adaptive_precision is registered in the historical suite_manifest.json.",
+            detail=err_msg,
+        )
+        rep = ProvenanceValidationReport(
+            results_dir=str(hist_dir),
+            has_suite_manifest=True,
+            is_valid=False,
+            experiments_audited=hist_audit.experiments_audited,
+            artifacts_checked=hist_audit.artifacts_checked,
+            artifacts_verified=hist_audit.artifacts_verified,
+            errors=[err_msg],
+            integrity_issues=[issue],
+        )
+        if not allow_unverified:
+            raise ProvenanceIntegrityError(rep)
+        return None, {
+            "status": "omitted_unverified",
+            "source_dir": str(hist_dir),
+            "integrity_valid": False,
+            "errors": [err_msg],
+            "note": "No active completed Experiment F entry found in historical suite_manifest.json; historical comparison omitted.",
+        }
+
+    prim_rel = entry.get("primary_artifact")
+    prim_art = next(
+        (
+            a
+            for a in entry.get("artifacts", [])
+            if isinstance(a, dict) and a.get("relative_path") == prim_rel and a.get("role") == "raw_json"
+        ),
+        None,
+    )
+    if not isinstance(prim_rel, str) or prim_art is None:
+        err_msg = f"Historical exp_f_adaptive_precision entry lacks a verified raw_json primary_artifact in '{hist_dir}'."
+        issue = IntegrityIssue(
+            experiment="exp_f_adaptive_precision",
+            artifact_path=str(prim_rel),
+            issue_type="invalid_historical_primary_artifact",
+            expected="registered raw_json primary_artifact with valid sha256",
+            actual=str(prim_rel),
+            recovery_action="Repair historical suite_manifest.json artifact registration.",
+            detail=err_msg,
+        )
+        rep = ProvenanceValidationReport(
+            results_dir=str(hist_dir),
+            has_suite_manifest=True,
+            is_valid=False,
+            errors=[err_msg],
+            integrity_issues=[issue],
+        )
+        if not allow_unverified:
+            raise ProvenanceIntegrityError(rep)
+        return None, {
+            "status": "omitted_unverified",
+            "source_dir": str(hist_dir),
+            "integrity_valid": False,
+            "errors": [err_msg],
+        }
+
+    hist_json_path = hist_dir / prim_rel
+    hf_payload = json.loads(hist_json_path.read_text(encoding="utf-8"))
+    hist_fp32 = _extract_historical_fp32_from_exp_f(hf_payload, model=model, batch_size=batch_size)
+    return hist_fp32, {
+        "status": "verified",
+        "source_dir": str(hist_dir),
+        "integrity_valid": True,
+        "artifacts_verified": hist_audit.artifacts_verified,
+        "artifacts_checked": hist_audit.artifacts_checked,
+        "run_id": entry.get("run_id"),
+        "primary_artifact": prim_rel,
+        "sha256": prim_art.get("sha256"),
+        "size_bytes": prim_art.get("size_bytes"),
+        "warnings": list(hist_audit.warnings),
+        "matched_model_batch": hist_fp32 is not None,
+    }
+
+
 def generate_all_reports_and_figures(
     input_dir: str | Path,
     figures_dir: str | Path | None = None,
     allow_unverified: bool = False,
+    historical_results_dir: str | Path | None = None,
 ) -> tuple[Path, list[Path]]:
     """Read verified experiment JSONs from input_dir and generate figures + Markdown report.
 
@@ -1158,14 +1405,18 @@ def generate_all_reports_and_figures(
     - Requires a valid suite_manifest.json with at least one completed, integrity-verified
       active experiment (`provenance_audit.is_valid == True`).
     - Reads ONLY active, completed `primary_artifact` files explicitly registered in
-      suite_manifest.json — NEVER falls back to unregistered directory files or rglob scans.
-    - Historical warnings (e.g. migrated_legacy, git_dirty) are surfaced without blocking.
+      suite_manifest.json — NEVER falls back to unregistered directory files, CWD implicit
+      paths, or rglob scans.
+    - External historical Experiment F data for Figure 16 is loaded ONLY when
+      `historical_results_dir` is explicitly provided AND passes full read-only
+      suite_manifest + SHA-256 + per-run provenance verification.
 
     Diagnostic Mode (`allow_unverified=True`):
     - When integrity validation fails (or manifest is missing/corrupted), writes to
       `report_unverified.md` and an isolated `figures_unverified/` subdirectory — even
       when `figures_dir` is explicitly supplied — so previously verified formal reports,
       SVGs, and PNGs can never be overwritten.
+    - Invalid historical references are omitted with structured warnings and are never plotted.
     """
     in_path = Path(input_dir)
     if not in_path.exists():
@@ -1237,6 +1488,48 @@ def generate_all_reports_and_figures(
     exp_f = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
     exp_f2 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
     exp_g = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_g_baseline_stability", "exp_g_baseline_stability.json")) else None
+    exp_g6 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_g6_isolated_residency", "exp_g6_isolated_residency.json")) else None
+
+    # Validate explicit external historical reference BEFORE writing any formal artifacts!
+    hist_fp32: dict[str, list[float]] | None = None
+    historical_provenance: dict[str, Any] | None = None
+    if exp_g:
+        g_model = str(exp_g.get("primary_model", "vit_b_16"))
+        g_bs = int(exp_g.get("primary_batch_size", 32))
+        if historical_results_dir is not None:
+            hist_fp32, historical_provenance = _load_verified_historical_exp_f(
+                Path(historical_results_dir),
+                model=g_model,
+                batch_size=g_bs,
+                allow_unverified=allow_unverified,
+            )
+        elif exp_f is not None and not unverified_mode:
+            # Same verified input_dir already contains verified Experiment F
+            hist_fp32 = _extract_historical_fp32_from_exp_f(exp_f, model=g_model, batch_size=g_bs)
+            f_entry = manifest_exps.get("exp_f_adaptive_precision", {})
+            f_prim = f_entry.get("primary_artifact")
+            f_sha = next(
+                (a.get("sha256") for a in f_entry.get("artifacts", []) if isinstance(a, dict) and a.get("relative_path") == f_prim),
+                None,
+            )
+            historical_provenance = {
+                "status": "verified",
+                "source_dir": str(in_path),
+                "integrity_valid": True,
+                "artifacts_verified": provenance_audit.artifacts_verified,
+                "artifacts_checked": provenance_audit.artifacts_checked,
+                "run_id": f_entry.get("run_id"),
+                "primary_artifact": f_prim,
+                "sha256": f_sha,
+            }
+        else:
+            historical_provenance = {
+                "status": "not_provided",
+                "note": (
+                    "No external --historical-results-dir was specified; Experiment G report and "
+                    "Figure 16 were generated standalone without historical Experiment F overlays."
+                ),
+            }
 
     if unverified_mode:
         if figures_dir is not None:
@@ -1293,29 +1586,13 @@ def generate_all_reports_and_figures(
             if cand_tel.exists():
                 tel_p = cand_tel
         tel_bundle = _load_json_if_exists(tel_p) if tel_p is not None else None
-        hist_fp32: dict[str, list[float]] | None = None
-        hist_f_p = Path("results/full_gpu/exp_f_adaptive_precision.json")
-        if hist_f_p.exists() and exp_g.get("primary_model") == "vit_b_16" and exp_g.get("primary_batch_size") == 32:
-            try:
-                hf = json.loads(hist_f_p.read_text(encoding="utf-8"))
-                cand_hist: dict[str, list[float]] = {}
-                for rec in hf.get("online_systems_benchmark", []):
-                    if (
-                        rec.get("model") == "vit_b_16"
-                        and rec.get("batch_size") == 32
-                        and rec.get("policy_name") == "fp32_only"
-                        and rec.get("raw_trial_total_ms")
-                    ):
-                        cand_hist[str(rec["low_precision"])] = [float(x) for x in rec["raw_trial_total_ms"]]
-                if cand_hist:
-                    hist_fp32 = cand_hist
-            except Exception:
-                hist_fp32 = None
         generated.extend(plot_fp32_baseline_contexts(exp_g, out_figs, historical_fp32=hist_fp32))
         generated.extend(plot_gpu_telemetry_timeline(exp_g, tel_bundle, out_figs))
         generated.extend(plot_order_and_cross_session(exp_g, out_figs))
         generated.extend(plot_timing_methodology_comparison(exp_g, out_figs))
         generated.extend(plot_adaptive_controlled_reeval(exp_g, out_figs))
+    if exp_g6:
+        generated.extend(plot_isolated_residency_ablation(exp_g6, out_figs))
 
     report_path = _write_markdown_report(
         input_dir=in_path,
@@ -1330,8 +1607,11 @@ def generate_all_reports_and_figures(
         exp_f=exp_f,
         exp_f2=exp_f2,
         exp_g=exp_g,
+        exp_g6=exp_g6,
         unverified_diagnostic=unverified_mode,
         figures_dir=out_figs,
+        primary_manifest_exps=manifest_exps,
+        historical_provenance=historical_provenance,
     )
     logger.info("Generated %d figure files and report at %s", len(generated), report_path)
     return report_path, generated

@@ -216,11 +216,25 @@ baseline_stability:
 
     payload = json.loads((out_dir / "exp_g_baseline_stability.json").read_text(encoding="utf-8"))
     assert payload["telemetry_overhead"]["backend_name"] == "mock"
+    assert payload["telemetry_overhead"]["estimator"] == "ratio_of_means_paired_bootstrap"
     assert payload["primary_analysis"]["regression_audit"]["is_gpu_hardware_verification"] is False
+    assert payload["primary_analysis"]["regression_audit"]["comparability_valid"] is True
     assert payload["operator_profiling"]["fp32_identical_attention_backend"] is True
     assert "vit_b_16" in payload["adaptive_reevaluation"]
+    assert "adaptive_speedup_ci95" in payload["adaptive_reevaluation"]["vit_b_16"]
+    assert "per_session_reliability_250" in payload["adaptive_reevaluation"]["vit_b_16"]
+    assert payload["timing_methodology"]["same_pass_wall_minus_cuda_event_ms"] is not None
+    assert payload["timing_methodology"]["cross_trial_t3_minus_t2_comparison"] is not None
 
-    # 2. Formal report + Figures 16-20 render cleanly
+    # Verify ALL telemetry-enabled phases preserved raw samples in exp_g_telemetry_samples.json
+    tel_bundle = json.loads((out_dir / "exp_g_telemetry_samples.json").read_text(encoding="utf-8"))
+    assert len(tel_bundle["primary_sessions"]) == 2
+    assert len(tel_bundle["timing_methodology"]["samples"]) >= 2
+    assert len(tel_bundle["workload_history"]["samples"]) >= 2
+    assert len(tel_bundle["adaptive_reevaluation"]["vit_b_16"]) == 2
+    assert len(tel_bundle["adaptive_reevaluation"]["vit_b_16"][0]["samples"]) >= 2
+
+    # 2. Formal report + Figures 16-20 render cleanly (standalone without external historical dir)
     report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_g")
     assert report_path.name == "report.md"
     rep_txt = report_path.read_text(encoding="utf-8")
@@ -231,3 +245,95 @@ baseline_stability:
     assert "fig18_order_and_cross_session.png" in fig_names
     assert "fig19_timing_methodology_comparison.png" in fig_names
     assert "fig20_adaptive_controlled_reeval.png" in fig_names
+
+
+def test_experiment_g6_residency_ablation_cpu_smoke_provenance_and_figure21(tmp_path: Path) -> None:
+    """Verify G6 YAML parsing, isolated residency ablation, VRAM lifecycle schema, provenance, and Figure 21."""
+    real_g6_cfg = load_config(REPO_ROOT / "configs/residency_ablation_g6.yaml")
+    assert real_g6_cfg.baseline_stability.mode == "residency_ablation"
+    assert real_g6_cfg.output_dir == "results/baseline_stability_g6"
+    assert real_g6_cfg.baseline_stability.expected_timing_subset_fingerprint == "b5c2a9a9694fba17"
+
+    out_dir = tmp_path / "g6_smoke"
+    cfg_path = tmp_path / "g6_smoke.yaml"
+    cfg_path.write_text(
+        f"""
+name: g6_smoke
+seed: 42
+device: cpu
+pretrained: false
+allow_tf32: false
+output_dir: {out_dir.as_posix()}
+data_dir: {(tmp_path / "data").as_posix()}
+cache_dir: {(tmp_path / "cache").as_posix()}
+
+batch_scaling:
+  enabled: false
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+
+baseline_stability:
+  enabled: true
+  mode: residency_ablation
+  primary_model: vit_b_16
+  control_models: []
+  primary_batch_size: 4
+  dataset: synthetic
+  max_samples: 30
+  timing_max_samples: 10
+  warmup_passes: 2
+  telemetry_enabled: true
+  telemetry_backend: mock
+  telemetry_interval_ms: 5.0
+  residency_ablation_blocks: 2
+  residency_trials_per_process: 3
+  residency_include_r3_cast_context: true
+  residency_use_subprocesses: false
+  min_trials_per_condition: 3
+""",
+        encoding="utf-8",
+    )
+
+    with patch(
+        "vision_bench.benchmarks.exp_g_stability.load_model",
+        side_effect=lambda name, pretrained=False, device="cpu": _tiny_loaded_model(name, device),
+    ):
+        run_benchmark_suite(load_config(cfg_path), only_experiment="exp_g6")
+
+    audit = validate_suite_manifest(out_dir)
+    assert audit.is_valid is True, audit.errors
+    assert audit.experiments_audited == ["exp_g6_isolated_residency"]
+    assert audit.artifacts_verified >= 6
+
+    g6_payload = json.loads((out_dir / "exp_g6_isolated_residency.json").read_text(encoding="utf-8"))
+    assert g6_payload["num_blocks"] == 2
+    assert g6_payload["trials_per_process"] == 3
+    assert set(g6_payload["conditions"]) == {
+        "R0_standalone_fp32",
+        "R1_fp32_plus_fp16_model_copy",
+        "R2_fp32_plus_inert_tensor",
+        "R3_cast_fp16_engine_context",
+    }
+    for cond in g6_payload["conditions"]:
+        assert g6_payload["parity_summary"][cond]["max_abs_logit_diff"] == 0.0
+        assert g6_payload["parity_summary"][cond]["exact_bitwise_equal"] is True
+    assert "R1_vs_R0" in g6_payload["block_paired_comparisons"]
+    assert "R2_vs_R0" in g6_payload["block_paired_comparisons"]
+    assert "R1_vs_R2" in g6_payload["block_paired_comparisons"]
+    assert "allocator_rounding_note" in g6_payload["residency_vram_matching"]
+
+    tel_g6 = json.loads((out_dir / "exp_g6_telemetry_samples.json").read_text(encoding="utf-8"))
+    assert len(tel_g6["isolated_residency"]) == 8  # 2 blocks x 4 conditions
+    assert all(len(entry["samples"]) >= 2 for entry in tel_g6["isolated_residency"])
+
+    report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_g6")
+    assert "## Experiment G6 —" in report_path.read_text(encoding="utf-8")
+    fig_names = {p.name for p in figs}
+    assert "fig21_isolated_residency_ablation.png" in fig_names
+    assert "fig21_isolated_residency_ablation.svg" in fig_names

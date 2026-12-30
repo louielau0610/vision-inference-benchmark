@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from vision_bench.metrics.stats import bootstrap_ci, paired_difference_ci
+from vision_bench.metrics.stats import paired_difference_ci
 from vision_bench.metrics.timing import cuda_sync
 from vision_bench.telemetry.backends import TelemetryBackend
 from vision_bench.telemetry.collector import TelemetryCollector
@@ -80,10 +80,23 @@ def measure_telemetry_overhead(
     ena_arr = np.asarray(enabled_ms, dtype=np.float64)
     paired = paired_difference_ci(disabled_ms, enabled_ms, seed=seed)
 
-    rel_ratios_pct = ((ena_arr - dis_arr) / np.maximum(dis_arr, 1e-9)) * 100.0
-    rel_ci_low, rel_ci_high = bootstrap_ci(rel_ratios_pct, stat_fn=np.mean, seed=seed)
+    # Consistent ratio-of-means estimator for both point estimate and paired bootstrap CI:
+    # point = (mean(enabled) / mean(disabled) - 1) * 100%, resampling (enabled_i, disabled_i) jointly.
     dis_mean = float(np.mean(dis_arr))
-    rel_mean = ((float(np.mean(ena_arr)) - dis_mean) / dis_mean * 100.0) if dis_mean > 1e-9 else 0.0
+    ena_mean = float(np.mean(ena_arr))
+    rel_mean = ((ena_mean / dis_mean) - 1.0) * 100.0 if dis_mean > 1e-12 else 0.0
+    if len(dis_arr) >= 2 and dis_mean > 1e-12:
+        boot_rng = np.random.default_rng(seed)
+        n_resamples = 2000
+        boot_idx = boot_rng.integers(0, len(dis_arr), size=(n_resamples, len(dis_arr)))
+        dis_boot_means = np.mean(dis_arr[boot_idx], axis=1)
+        ena_boot_means = np.mean(ena_arr[boot_idx], axis=1)
+        boot_rel_pct = ((ena_boot_means / np.maximum(dis_boot_means, 1e-12)) - 1.0) * 100.0
+        rel_ci_low: float | None = float(np.quantile(boot_rel_pct, 0.025))
+        rel_ci_high: float | None = float(np.quantile(boot_rel_pct, 0.975))
+    else:
+        rel_ci_low = None
+        rel_ci_high = None
     eff_hz = (total_samples / total_duration_s) if total_duration_s > 1e-9 else 0.0
 
     return TelemetryOverheadReport(
@@ -93,7 +106,7 @@ def measure_telemetry_overhead(
         seed=seed,
         disabled_mean_ms=dis_mean,
         disabled_std_ms=float(np.std(dis_arr, ddof=1)) if len(dis_arr) > 1 else 0.0,
-        enabled_mean_ms=float(np.mean(ena_arr)),
+        enabled_mean_ms=ena_mean,
         enabled_std_ms=float(np.std(ena_arr, ddof=1)) if len(ena_arr) > 1 else 0.0,
         paired_diff_ms_mean=float(paired["mean_diff"] or 0.0),
         paired_diff_ms_ci95_low=paired["ci95_low"],
@@ -106,4 +119,5 @@ def measure_telemetry_overhead(
         pair_order=pair_order,
         raw_disabled_ms=disabled_ms,
         raw_enabled_ms=enabled_ms,
+        estimator="ratio_of_means_paired_bootstrap",
     )

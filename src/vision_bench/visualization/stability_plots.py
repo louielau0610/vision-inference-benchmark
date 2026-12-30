@@ -492,3 +492,94 @@ def plot_adaptive_controlled_reeval(exp_g: dict[str, Any], out_dir: Path) -> lis
     )
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     return save_figure(fig, out_dir / "fig20_adaptive_controlled_reeval")
+
+
+RESIDENCY_SHORT: dict[str, str] = {
+    "R0_standalone_fp32": "R0: Standalone\nFP32",
+    "R1_fp32_plus_fp16_model_copy": "R1: FP32 +\nFP16 Copy",
+    "R2_fp32_plus_inert_tensor": "R2: FP32 +\nInert Tensor",
+    "R3_cast_fp16_engine_context": "R3: FP16 Cast\nEngine Context",
+}
+
+
+def plot_isolated_residency_ablation(exp_g6: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 21: Experiment G6 — Isolated-Process GPU Memory Residency Ablation (VRAM & Latency)."""
+    proc_sums = exp_g6.get("process_level_summaries", {})
+    mem_sums = exp_g6.get("memory_lifecycle_summary", {})
+    if not proc_sums:
+        return []
+
+    conds = [c for c in RESIDENCY_SHORT if c in proc_sums] + [
+        c for c in sorted(proc_sums) if c not in RESIDENCY_SHORT
+    ]
+    if not conds:
+        return []
+
+    apply_publication_style()
+    fig, (ax_mem, ax_lat) = plt.subplots(1, 2, figsize=(11.6, 4.7))
+    x = np.arange(len(conds))
+    labels = [RESIDENCY_SHORT.get(c, c) for c in conds]
+
+    # Left panel: Peak Allocated vs. Reserved vs. Post-Residency Allocated Memory (MiB)
+    alloc_after_res = [
+        float(mem_sums.get(c, {}).get("after_extra_residency_allocated_mb_mean", 0.0)) for c in conds
+    ]
+    peak_alloc = [
+        float(mem_sums.get(c, {}).get("during_timed_peak_allocated_mb_mean", 0.0)) for c in conds
+    ]
+    peak_res = [
+        float(mem_sums.get(c, {}).get("during_timed_peak_reserved_mb_mean", 0.0)) for c in conds
+    ]
+    w = 0.26
+    ax_mem.bar(x - w, alloc_after_res, width=w, label="Allocated (Post-Residency)", color=PALETTE["blue"], edgecolor="#1F2937", linewidth=0.5)
+    ax_mem.bar(x, peak_alloc, width=w, label="Peak Allocated (Timed)", color=PALETTE["green"], edgecolor="#1F2937", linewidth=0.5)
+    ax_mem.bar(x + w, peak_res, width=w, label="Peak Reserved (Timed)", color=PALETTE["orange"], edgecolor="#1F2937", linewidth=0.5)
+    for i in range(len(conds)):
+        ax_mem.text(i, peak_alloc[i] + max(peak_res + [1.0]) * 0.02, f"{peak_alloc[i]:.0f}", ha="center", va="bottom", fontsize=7.8, fontweight="bold")
+    ax_mem.set_xticks(x)
+    ax_mem.set_xticklabels(labels, fontsize=8.4)
+    ax_mem.set_ylim(0, max(peak_res + peak_alloc + [1.0]) * 1.22)
+    ax_mem.set_ylabel("PyTorch CUDA Memory (MiB)")
+    ax_mem.set_title("Isolated-Process VRAM Footprint\n(Zero Co-Resident Sibling Conditions)")
+    ax_mem.legend(loc="upper left", fontsize=7.6)
+
+    # Right panel: Process-Mean Pass Latency (independent process units, per-block points overlaid)
+    means = [float(proc_sums[c]["process_mean_ms"]) for c in conds]
+    stds = [float(proc_sums[c]["between_process_std_ms"]) for c in conds]
+    ax_lat.bar(
+        x,
+        means,
+        width=0.52,
+        yerr=stds,
+        capsize=4,
+        color=[SERIES_COLORS[i % len(SERIES_COLORS)] for i in range(len(conds))],
+        alpha=0.82,
+        edgecolor="#1F2937",
+        linewidth=0.7,
+    )
+    rng = np.random.default_rng(42)
+    all_pts: list[float] = []
+    for i, c in enumerate(conds):
+        p_means = [float(v) for v in proc_sums[c].get("per_process_means_ms", [])]
+        all_pts.extend(p_means)
+        if p_means:
+            jitter = rng.uniform(-0.12, 0.12, size=len(p_means))
+            ax_lat.scatter(i + jitter, p_means, color="#111827", s=30, zorder=5, label="Process mean" if i == 0 else None)
+    y_top = max([*(m + s for m, s in zip(means, stds, strict=True)), *all_pts, 1.0]) * 1.18
+    for i in range(len(conds)):
+        ax_lat.text(i, means[i] + stds[i] + y_top * 0.02, f"{means[i]:.1f} ms", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+    ax_lat.set_xticks(x)
+    ax_lat.set_xticklabels(labels, fontsize=8.4)
+    ax_lat.set_ylim(0, y_top)
+    ax_lat.set_ylabel("Strict FP32 Pass Latency (ms, n=250)")
+    n_blocks = exp_g6.get("num_blocks", "?")
+    ax_lat.set_title(f"Process-Level Pass Latency\n({n_blocks} Independent Balanced Blocks; Bars: Mean ± SD)")
+    ax_lat.legend(loc="lower right", fontsize=8.0)
+
+    fig.suptitle(
+        f"Experiment G6: Isolated Memory Residency Ablation ({exp_g6.get('model', 'vit_b_16')}, B={exp_g6.get('batch_size', 32)}, TF32=False)",
+        fontsize=11.8,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    return save_figure(fig, out_dir / "fig21_isolated_residency_ablation")

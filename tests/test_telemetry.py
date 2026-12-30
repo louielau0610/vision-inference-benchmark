@@ -11,6 +11,7 @@ from vision_bench.telemetry import (
     TELEMETRY_RESOLUTION_DISCLAIMER,
     MockTelemetryBackend,
     TelemetryCollector,
+    audit_telemetry_completeness,
     decode_clock_event_reasons,
     measure_telemetry_overhead,
 )
@@ -53,14 +54,25 @@ def test_mock_telemetry_unsupported_fields_stay_null_and_never_crash() -> None:
     assert summary.field_support["power_limit_w"]["status"] == "unsupported"
     assert summary.field_support["sm_clock_mhz"]["supported"] is True
 
-    # Monotonic-clock window alignment
+    # Monotonic-clock window alignment & coverage depth diagnostics
     win = collector.slice_window(t_start, t_end)
     assert win.coverage_ok is True
+    assert win.has_in_window_sample is True
     assert win.num_samples >= 1
+    assert win.expected_samples >= 1.0
+    assert 0.0 < win.sample_coverage_ratio <= 1.0
+    assert win.coverage_quality in {"full", "partial"}
     assert win.sm_clock_mhz_mean == pytest.approx(2100.0)
     assert win.power_limit_w_mean is None
     assert win.temperature_c_mean is None
     assert "sw_power_cap" in win.clock_event_reasons_observed
+
+    comp = audit_telemetry_completeness(summary, [win])
+    assert comp.actual_sample_count == summary.num_samples
+    assert comp.expected_sample_count >= 1.0
+    assert comp.window_presence_ratio == 1.0
+    assert "power_limit_w" in comp.unavailable_hardware_fields
+    assert "temperature_c" in comp.unavailable_hardware_fields
 
 
 def test_telemetry_repeated_start_stop_and_exception_cleanup() -> None:
@@ -119,4 +131,8 @@ def test_measure_telemetry_overhead_randomized_paired_cpu() -> None:
     assert rep.enabled_mean_ms > 0.0
     assert rep.relative_overhead_ci95_low_pct is not None
     assert rep.relative_overhead_ci95_high_pct is not None
+    assert rep.estimator == "ratio_of_means_paired_bootstrap"
+    expected_rel = ((rep.enabled_mean_ms / rep.disabled_mean_ms) - 1.0) * 100.0
+    assert rep.relative_overhead_pct == pytest.approx(expected_rel, rel=1e-9)
+    assert rep.relative_overhead_ci95_low_pct <= rep.relative_overhead_pct <= rep.relative_overhead_ci95_high_pct
     assert rep.total_telemetry_samples >= 5

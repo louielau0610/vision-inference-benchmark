@@ -41,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--only",
         default=None,
-        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2", "exp_g"],
+        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2", "exp_g", "exp_g6"],
         help="Run only a single experiment section from the config.",
     )
     p_run.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
@@ -108,6 +108,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         type=str,
         help="Optional output directory for SVG/PNG figures (defaults to <input>/figures).",
+    )
+    p_rep.add_argument(
+        "--historical-results-dir",
+        default=None,
+        type=str,
+        help=(
+            "Optional verified historical results directory (e.g. results/full_gpu) for "
+            "Experiment G historical Experiment F overlay in Figure 16."
+        ),
     )
     p_rep.add_argument(
         "--allow-unverified",
@@ -222,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                 input_dir=args.input,
                 figures_dir=args.figures_dir,
                 allow_unverified=args.allow_unverified,
+                historical_results_dir=args.historical_results_dir,
             )
         except ProvenanceIntegrityError as exc:
             print(str(exc), file=sys.stderr)

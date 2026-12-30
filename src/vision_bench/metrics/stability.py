@@ -135,6 +135,116 @@ def flag_outliers_and_sensitivity(
     }
 
 
+def paired_ratio_of_means_ci(
+    ref_values: Sequence[float],
+    cand_values: Sequence[float],
+    *,
+    as_percent_change: bool = False,
+    invert_for_speedup: bool = False,
+    n_resamples: int = 2000,
+    ci: float = 0.95,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Consistent paired ratio-of-means point estimate and joint-resampling bootstrap CI.
+
+    Resamples paired `(ref_i, cand_i)` tuples jointly with replacement and evaluates the
+    exact same ratio-of-means functional on every bootstrap replicate.
+    """
+    ref = np.asarray(ref_values, dtype=np.float64)
+    cand = np.asarray(cand_values, dtype=np.float64)
+    if ref.shape != cand.shape or ref.size == 0:
+        raise ValueError("ref_values and cand_values must be non-empty arrays of identical shape.")
+
+    ref_mean = float(np.mean(ref))
+    cand_mean = float(np.mean(cand))
+
+    def _eval(r_m: np.ndarray | float, c_m: np.ndarray | float) -> Any:
+        if invert_for_speedup:
+            return r_m / np.maximum(c_m, 1e-12)
+        ratio = c_m / np.maximum(r_m, 1e-12)
+        return (ratio - 1.0) * 100.0 if as_percent_change else ratio
+
+    point = float(_eval(ref_mean, cand_mean))
+    if ref.size < 2:
+        return {
+            "estimator": "ratio_of_means_paired_bootstrap",
+            "n_pairs": int(ref.size),
+            "point_estimate": point,
+            "ci95_low": None,
+            "ci95_high": None,
+        }
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, ref.size, size=(n_resamples, ref.size))
+    r_boot = np.mean(ref[idx], axis=1)
+    c_boot = np.mean(cand[idx], axis=1)
+    stat_boot = _eval(r_boot, c_boot)
+    alpha = (1.0 - ci) / 2.0
+    return {
+        "estimator": "ratio_of_means_paired_bootstrap",
+        "n_pairs": int(ref.size),
+        "point_estimate": point,
+        "ci95_low": float(np.quantile(stat_boot, alpha)),
+        "ci95_high": float(np.quantile(stat_boot, 1.0 - alpha)),
+    }
+
+
+def block_bootstrap_paired_ratio_ci(
+    session_pairs: dict[str, tuple[Sequence[float], Sequence[float]]],
+    *,
+    invert_for_speedup: bool = True,
+    as_percent_change: bool = False,
+    n_resamples: int = 2000,
+    ci: float = 0.95,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Stratified within-session paired bootstrap for ratio-of-means (e.g. speedup = mean(FP32)/mean(cand))."""
+    if not session_pairs:
+        raise ValueError("session_pairs must contain at least one session.")
+
+    rng = np.random.default_rng(seed)
+    refs_list: list[np.ndarray] = []
+    cands_list: list[np.ndarray] = []
+    for sid, (r_seq, c_seq) in sorted(session_pairs.items()):
+        r_arr = np.asarray(r_seq, dtype=np.float64)
+        c_arr = np.asarray(c_seq, dtype=np.float64)
+        if r_arr.shape != c_arr.shape or r_arr.size == 0:
+            raise ValueError(f"Session '{sid}' paired arrays must be non-empty and same shape.")
+        refs_list.append(r_arr)
+        cands_list.append(c_arr)
+
+    all_ref = np.concatenate(refs_list)
+    all_cand = np.concatenate(cands_list)
+    total_n = int(all_ref.size)
+
+    def _eval(r_m: float, c_m: float) -> float:
+        if invert_for_speedup:
+            return float(r_m / max(c_m, 1e-12))
+        ratio = c_m / max(r_m, 1e-12)
+        return float((ratio - 1.0) * 100.0 if as_percent_change else ratio)
+
+    point = _eval(float(np.mean(all_ref)), float(np.mean(all_cand)))
+    boot_vals = np.empty(n_resamples, dtype=np.float64)
+    for b in range(n_resamples):
+        sum_r = 0.0
+        sum_c = 0.0
+        for r_arr, c_arr in zip(refs_list, cands_list, strict=True):
+            idx = rng.integers(0, r_arr.size, size=r_arr.size)
+            sum_r += float(np.sum(r_arr[idx]))
+            sum_c += float(np.sum(c_arr[idx]))
+        boot_vals[b] = _eval(sum_r / total_n, sum_c / total_n)
+
+    alpha = (1.0 - ci) / 2.0
+    return {
+        "estimator": "stratified_ratio_of_means_paired_bootstrap",
+        "n_sessions": len(session_pairs),
+        "total_pairs": total_n,
+        "point_estimate": point,
+        "ci95_low": float(np.quantile(boot_vals, alpha)),
+        "ci95_high": float(np.quantile(boot_vals, 1.0 - alpha)),
+    }
+
+
 def block_bootstrap_paired_diff(
     session_pairs: dict[str, tuple[Sequence[float], Sequence[float]]],
     *,
@@ -485,6 +595,459 @@ class RegressionCheckResult:
         return asdict(self)
 
 
+REQUIRED_INVARIANT_FIELDS: tuple[str, ...] = (
+    "model",
+    "weights_version",
+    "batch_size",
+    "num_samples",
+    "last_batch_size",
+    "timing_subset_fingerprint",
+    "tf32_matmul_allowed",
+    "tf32_cudnn_allowed",
+)
+
+REQUIRED_MODULE_INVARIANT_FIELDS: tuple[str, ...] = (
+    "is_eval",
+    "all_params_fp32",
+    "all_float_buffers_fp32",
+)
+
+
+def _is_missing_invariant(val: Any) -> bool:
+    if val is None:
+        return True
+    return isinstance(val, str) and not val.strip()
+
+
+def _extract_module_invariant(cfg: dict[str, Any], field_name: str) -> Any:
+    inv = cfg.get("invariants")
+    if isinstance(inv, dict) and field_name in inv:
+        return inv.get(field_name)
+    if field_name in cfg:
+        return cfg.get(field_name)
+    return None
+
+
+def aggregate_multisession_parity(
+    session_parity_checks: dict[str, dict[str, dict[str, Any]]],
+    *,
+    expected_conditions: Sequence[str] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Aggregate numerical parity across sessions conservatively (worst-case max/min, logical AND).
+
+    Returns `(aggregated_by_condition, structured_parity_discrepancies)`.
+    """
+    all_conds: set[str] = set(expected_conditions or [])
+    for pmap in session_parity_checks.values():
+        all_conds.update(pmap.keys())
+
+    aggregated: dict[str, dict[str, Any]] = {}
+    discrepancies: list[dict[str, Any]] = []
+    session_ids = sorted(session_parity_checks.keys())
+
+    for cond in sorted(all_conds):
+        max_diffs: list[float] = []
+        mean_diffs: list[float] = []
+        top1_agrees: list[float] = []
+        bitwise_flags: list[bool] = []
+        per_sess: dict[str, dict[str, Any]] = {}
+
+        for sid in session_ids:
+            pmap = session_parity_checks[sid]
+            pdict = pmap.get(cond)
+            if not isinstance(pdict, dict):
+                discrepancies.append(
+                    {
+                        "scope": "cross_session_parity",
+                        "session_id": sid,
+                        "condition": cond,
+                        "field": "parity_record",
+                        "observed": None,
+                        "expected": "present",
+                        "reason": "missing_parity_record",
+                    }
+                )
+                continue
+            raw_max = pdict.get("max_abs_logit_diff")
+            raw_mean = pdict.get("mean_abs_logit_diff")
+            raw_top1 = pdict.get("top1_agreement")
+            raw_bw = pdict.get("exact_bitwise_equal")
+            if raw_max is None or raw_top1 is None:
+                discrepancies.append(
+                    {
+                        "scope": "cross_session_parity",
+                        "session_id": sid,
+                        "condition": cond,
+                        "field": "max_abs_logit_diff/top1_agreement",
+                        "observed": {"max_abs_logit_diff": raw_max, "top1_agreement": raw_top1},
+                        "expected": "numeric values",
+                        "reason": "missing_parity_metric",
+                    }
+                )
+                continue
+            m_diff = float(raw_max)
+            a_top1 = float(raw_top1)
+            max_diffs.append(m_diff)
+            top1_agrees.append(a_top1)
+            if raw_mean is not None:
+                mean_diffs.append(float(raw_mean))
+            bw_val = bool(raw_bw) if raw_bw is not None else False
+            bitwise_flags.append(bw_val)
+            per_sess[sid] = {
+                "max_abs_logit_diff": m_diff,
+                "mean_abs_logit_diff": float(raw_mean) if raw_mean is not None else None,
+                "top1_agreement": a_top1,
+                "exact_bitwise_equal": bw_val,
+            }
+
+        if max_diffs:
+            aggregated[cond] = {
+                "max_abs_logit_diff": max(max_diffs),
+                "mean_abs_logit_diff": float(np.mean(mean_diffs)) if mean_diffs else None,
+                "max_session_mean_abs_logit_diff": max(mean_diffs) if mean_diffs else None,
+                "mean_abs_logit_diff_aggregation": "mean_of_equal_n_session_means",
+                "top1_agreement": min(top1_agrees),
+                "exact_bitwise_equal": bool(all(bitwise_flags)) and (len(per_sess) == len(session_ids)),
+                "num_sessions_checked": len(per_sess),
+                "num_sessions_expected": len(session_ids),
+                "per_session": per_sess,
+            }
+
+    return aggregated, discrepancies
+
+
+def validate_multisession_consistency(
+    *,
+    session_condition_configs: dict[str, dict[str, dict[str, Any]]],
+    reference_condition: str,
+    session_declared_conditions: dict[str, Sequence[str]] | None = None,
+    session_trials: dict[str, Sequence[dict[str, Any]]] | None = None,
+    require_module_invariants: bool = True,
+) -> dict[str, Any]:
+    """Validate within-session & cross-session configuration invariants, condition coverage, and pairing."""
+    if not session_condition_configs:
+        return {
+            "status": "INCONCLUSIVE",
+            "comparability_valid": False,
+            "discrepancies": [
+                {
+                    "scope": "suite",
+                    "session_id": None,
+                    "condition": None,
+                    "field": "condition_configs",
+                    "observed": None,
+                    "expected": "non-empty per-session condition configs",
+                    "reason": "missing_configuration_metadata",
+                }
+            ],
+            "missing_field_count": 1,
+            "mismatch_count": 0,
+            "coverage_issue_count": 0,
+            "pairing_issue_count": 0,
+        }
+
+    discrepancies: list[dict[str, Any]] = []
+    missing_fields = 0
+    mismatches = 0
+    coverage_issues = 0
+    pairing_issues = 0
+
+    session_ids = sorted(session_condition_configs.keys())
+    union_conditions: set[str] = set()
+    for sid in session_ids:
+        union_conditions.update(session_condition_configs[sid].keys())
+        if session_declared_conditions and sid in session_declared_conditions:
+            union_conditions.update(str(c) for c in session_declared_conditions[sid])
+        if session_trials and sid in session_trials:
+            union_conditions.update(
+                str(tr["condition"]) for tr in session_trials[sid] if tr.get("condition") is not None
+            )
+
+    # 1. Check required invariant presence + module invariants (is_eval / FP32 dtypes) + within-session equality
+    for sid in session_ids:
+        cmap = session_condition_configs[sid]
+        if not cmap:
+            missing_fields += 1
+            discrepancies.append(
+                {
+                    "scope": "within_session",
+                    "session_id": sid,
+                    "condition": None,
+                    "field": "condition_configs",
+                    "observed": {},
+                    "expected": "non-empty condition config mapping",
+                    "reason": "missing_session_configs",
+                }
+            )
+            continue
+
+        # Check missing conditions relative to union across sessions
+        for expected_c in sorted(union_conditions):
+            if expected_c not in cmap:
+                coverage_issues += 1
+                discrepancies.append(
+                    {
+                        "scope": "cross_session_coverage",
+                        "session_id": sid,
+                        "condition": expected_c,
+                        "field": "condition_presence",
+                        "observed": "missing",
+                        "expected": "present",
+                        "reason": "missing_condition_in_session",
+                    }
+                )
+
+        # Check declared vs actual condition coverage in trials
+        if session_declared_conditions is not None and sid in session_declared_conditions:
+            declared = {str(c) for c in session_declared_conditions[sid]}
+            cfg_conds = set(cmap.keys())
+            for missing_cfg in sorted(declared - cfg_conds):
+                coverage_issues += 1
+                discrepancies.append(
+                    {
+                        "scope": "within_session_coverage",
+                        "session_id": sid,
+                        "condition": missing_cfg,
+                        "field": "condition_config",
+                        "observed": "missing",
+                        "expected": "declared active condition config",
+                        "reason": "declared_condition_missing_config",
+                    }
+                )
+            if session_trials is not None and sid in session_trials:
+                trial_conds = {str(tr["condition"]) for tr in session_trials[sid] if tr.get("condition") is not None}
+                for missing_tr in sorted(declared - trial_conds):
+                    coverage_issues += 1
+                    discrepancies.append(
+                        {
+                            "scope": "within_session_coverage",
+                            "session_id": sid,
+                            "condition": missing_tr,
+                            "field": "trials",
+                            "observed": "missing",
+                            "expected": "timed trials for declared condition",
+                            "reason": "declared_condition_missing_trials",
+                        }
+                    )
+                for extra_tr in sorted(trial_conds - declared):
+                    coverage_issues += 1
+                    discrepancies.append(
+                        {
+                            "scope": "within_session_coverage",
+                            "session_id": sid,
+                            "condition": extra_tr,
+                            "field": "trials",
+                            "observed": "undeclared_condition",
+                            "expected": sorted(declared),
+                            "reason": "undeclared_condition_in_trials",
+                        }
+                    )
+
+        # Validate every condition inside session_id has all required non-null invariants
+        for cname, cdict in sorted(cmap.items()):
+            for key in REQUIRED_INVARIANT_FIELDS:
+                if key not in cdict or _is_missing_invariant(cdict.get(key)):
+                    missing_fields += 1
+                    discrepancies.append(
+                        {
+                            "scope": "within_session",
+                            "session_id": sid,
+                            "condition": cname,
+                            "field": key,
+                            "observed": cdict.get(key),
+                            "expected": "non-null invariant value",
+                            "reason": "missing_required_field",
+                        }
+                    )
+            has_inv_block = isinstance(cdict.get("invariants"), dict) or any(
+                k in cdict for k in REQUIRED_MODULE_INVARIANT_FIELDS
+            )
+            if require_module_invariants or has_inv_block:
+                for mkey in REQUIRED_MODULE_INVARIANT_FIELDS:
+                    mval = _extract_module_invariant(cdict, mkey)
+                    if mval is None:
+                        missing_fields += 1
+                        discrepancies.append(
+                            {
+                                "scope": "within_session",
+                                "session_id": sid,
+                                "condition": cname,
+                                "field": f"invariants.{mkey}",
+                                "observed": None,
+                                "expected": True,
+                                "reason": "missing_required_field",
+                            }
+                        )
+                    elif mval is not True:
+                        mismatches += 1
+                        discrepancies.append(
+                            {
+                                "scope": "within_session",
+                                "session_id": sid,
+                                "condition": cname,
+                                "field": f"invariants.{mkey}",
+                                "observed": mval,
+                                "expected": True,
+                                "reason": "module_invariant_violation",
+                            }
+                        )
+
+        # Within-session equality against session reference condition
+        ref_cfg = cmap.get(reference_condition)
+        if ref_cfg is None:
+            coverage_issues += 1
+            discrepancies.append(
+                {
+                    "scope": "within_session_coverage",
+                    "session_id": sid,
+                    "condition": reference_condition,
+                    "field": "reference_condition",
+                    "observed": "missing",
+                    "expected": reference_condition,
+                    "reason": "missing_reference_condition",
+                }
+            )
+        else:
+            for cname, cdict in sorted(cmap.items()):
+                if cname == reference_condition:
+                    continue
+                for key in REQUIRED_INVARIANT_FIELDS:
+                    v_ref = ref_cfg.get(key)
+                    v_cur = cdict.get(key)
+                    if _is_missing_invariant(v_ref) or _is_missing_invariant(v_cur):
+                        continue  # Already recorded above as missing_required_field
+                    if v_cur != v_ref:
+                        mismatches += 1
+                        discrepancies.append(
+                            {
+                                "scope": "within_session",
+                                "session_id": sid,
+                                "condition": cname,
+                                "field": key,
+                                "observed": v_cur,
+                                "expected": v_ref,
+                                "reason": "within_session_invariant_mismatch",
+                            }
+                        )
+
+    # 2. Cross-session consistency for every condition (including reference_condition)
+    for cname in sorted(union_conditions):
+        baseline_sid: str | None = None
+        baseline_cfg: dict[str, Any] | None = None
+        for sid in session_ids:
+            cdict = session_condition_configs[sid].get(cname)
+            if cdict is None:
+                continue
+            if baseline_cfg is None:
+                baseline_sid = sid
+                baseline_cfg = cdict
+                continue
+            for key in REQUIRED_INVARIANT_FIELDS:
+                v_base = baseline_cfg.get(key)
+                v_cur = cdict.get(key)
+                if _is_missing_invariant(v_base) or _is_missing_invariant(v_cur):
+                    continue
+                if v_cur != v_base:
+                    mismatches += 1
+                    discrepancies.append(
+                        {
+                            "scope": "cross_session",
+                            "session_id": sid,
+                            "baseline_session_id": baseline_sid,
+                            "condition": cname,
+                            "field": key,
+                            "observed": v_cur,
+                            "expected": v_base,
+                            "reason": "cross_session_invariant_mismatch",
+                        }
+                    )
+
+    # 3. Trial-index integrity (duplicates, missing indices, incomplete pairing vs reference)
+    if session_trials is not None:
+        for sid in session_ids:
+            tr_list = session_trials.get(sid, [])
+            by_cond_indices: dict[str, list[Any]] = {}
+            for tr in tr_list:
+                c = tr.get("condition")
+                if c is None:
+                    continue
+                by_cond_indices.setdefault(str(c), []).append(tr.get("trial_index"))
+
+            for cname, idx_list in sorted(by_cond_indices.items()):
+                if any(x is None for x in idx_list):
+                    pairing_issues += 1
+                    discrepancies.append(
+                        {
+                            "scope": "trial_pairing",
+                            "session_id": sid,
+                            "condition": cname,
+                            "field": "trial_index",
+                            "observed": idx_list,
+                            "expected": "non-null integer trial_index values",
+                            "reason": "missing_trial_index",
+                        }
+                    )
+                non_null = [int(x) for x in idx_list if x is not None]
+                if len(non_null) != len(set(non_null)):
+                    dups = sorted({x for x in non_null if non_null.count(x) > 1})
+                    pairing_issues += 1
+                    discrepancies.append(
+                        {
+                            "scope": "trial_pairing",
+                            "session_id": sid,
+                            "condition": cname,
+                            "field": "trial_index",
+                            "observed": dups,
+                            "expected": "unique trial_index per (session, condition)",
+                            "reason": "duplicate_trial_index",
+                        }
+                    )
+
+            ref_indices = (
+                {int(x) for x in by_cond_indices.get(reference_condition, []) if x is not None}
+                if reference_condition in by_cond_indices
+                else set()
+            )
+            if ref_indices:
+                for cname, idx_list in sorted(by_cond_indices.items()):
+                    if cname == reference_condition:
+                        continue
+                    c_set = {int(x) for x in idx_list if x is not None}
+                    if c_set != ref_indices:
+                        missing_idx = sorted(ref_indices - c_set)
+                        extra_idx = sorted(c_set - ref_indices)
+                        pairing_issues += 1
+                        discrepancies.append(
+                            {
+                                "scope": "trial_pairing",
+                                "session_id": sid,
+                                "condition": cname,
+                                "field": "paired_trial_indices",
+                                "observed": {"missing_vs_ref": missing_idx, "extra_vs_ref": extra_idx},
+                                "expected": sorted(ref_indices),
+                                "reason": "incomplete_trial_pairing",
+                            }
+                        )
+
+    total_issues = missing_fields + mismatches + coverage_issues + pairing_issues
+    if total_issues == 0:
+        status = "PASS"
+    elif mismatches > 0 or coverage_issues > 0 or pairing_issues > 0 or missing_fields > 0:
+        status = "FAIL"
+    else:
+        status = "INCONCLUSIVE"
+
+    return {
+        "status": status,
+        "comparability_valid": status == "PASS",
+        "discrepancies": discrepancies,
+        "missing_field_count": missing_fields,
+        "mismatch_count": mismatches,
+        "coverage_issue_count": coverage_issues,
+        "pairing_issue_count": pairing_issues,
+    }
+
+
 def evaluate_performance_stability(
     *,
     condition_summaries: dict[str, dict[str, Any]],
@@ -497,8 +1060,12 @@ def evaluate_performance_stability(
     reference_clock_mhz: float | None = None,
     thresholds: RegressionThresholds | None = None,
     is_gpu_hardware_run: bool = True,
+    session_condition_configs: dict[str, dict[str, dict[str, Any]]] | None = None,
+    session_declared_conditions: dict[str, Sequence[str]] | None = None,
+    session_trials: dict[str, Sequence[dict[str, Any]]] | None = None,
+    session_parity_checks: dict[str, dict[str, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Run all 8 Stage G performance stability and regression checks."""
+    """Run all Stage G performance stability, cross-session comparability, and regression checks."""
     thr = thresholds or RegressionThresholds()
     checks: list[RegressionCheckResult] = []
 
@@ -550,62 +1117,129 @@ def evaluate_performance_stability(
             )
         )
 
-    # 2. Execution configuration consistency
-    inconsistent_fields: list[str] = []
-    if condition_configs:
-        ref_cfg = condition_configs.get(reference_condition) or next(iter(condition_configs.values()))
-        required_invariant_keys = [
-            "model",
-            "weights_version",
-            "batch_size",
-            "num_samples",
-            "last_batch_size",
-            "timing_subset_fingerprint",
-            "tf32_matmul_allowed",
-            "tf32_cudnn_allowed",
+    # 2. Within-session & Cross-session execution configuration consistency + coverage + pairing
+    if session_condition_configs is not None:
+        consistency = validate_multisession_consistency(
+            session_condition_configs=session_condition_configs,
+            reference_condition=reference_condition,
+            session_declared_conditions=session_declared_conditions,
+            session_trials=session_trials,
+            require_module_invariants=True,
+        )
+    elif condition_configs:
+        consistency = validate_multisession_consistency(
+            session_condition_configs={"single_session": condition_configs},
+            reference_condition=reference_condition,
+            session_declared_conditions=None,
+            session_trials=None,
+            require_module_invariants=False,
+        )
+    else:
+        consistency = {
+            "status": "INCONCLUSIVE",
+            "comparability_valid": False,
+            "discrepancies": [
+                {
+                    "scope": "suite",
+                    "session_id": None,
+                    "condition": None,
+                    "field": "condition_configs",
+                    "observed": None,
+                    "expected": "non-empty condition configuration metadata",
+                    "reason": "missing_configuration_metadata",
+                }
+            ],
+            "missing_field_count": 1,
+            "mismatch_count": 0,
+            "coverage_issue_count": 0,
+            "pairing_issue_count": 0,
+        }
+
+    discrepancies = consistency["discrepancies"]
+    cfg_status = consistency["status"]
+    if discrepancies:
+        ev_parts = [
+            f"[{d.get('scope')}:{d.get('session_id')}:{d.get('condition')}] "
+            f"{d.get('field')}={d.get('observed')!r} (expected {d.get('expected')!r}, {d.get('reason')})"
+            for d in discrepancies[:6]
         ]
-        for cname, cfg in condition_configs.items():
-            for key in required_invariant_keys:
-                if cfg.get(key) != ref_cfg.get(key):
-                    inconsistent_fields.append(f"{cname}.{key}={cfg.get(key)!r} != {ref_cfg.get(key)!r}")
+        if len(discrepancies) > 6:
+            ev_parts.append(f"... (+{len(discrepancies) - 6} more)")
+        cfg_evidence = "; ".join(ev_parts)
+    else:
+        n_sess_checked = len(session_condition_configs) if session_condition_configs is not None else 1
+        cfg_evidence = (
+            f"All compared conditions across {n_sess_checked} session(s) share identical model, "
+            "weights, input subset, batching, TF32, dtype/eval invariants, and complete trial pairing."
+        )
+
     checks.append(
         RegressionCheckResult(
             check_name="execution_configuration_consistency",
-            status="FAIL" if inconsistent_fields else "PASS",
-            metric="mismatched_invariant_fields",
-            observed_value=len(inconsistent_fields),
+            status=cfg_status,
+            metric="configuration_and_pairing_discrepancies",
+            observed_value=len(discrepancies),
             reference_value=0,
-            configured_threshold={"max_mismatches": 0},
+            configured_threshold={"max_discrepancies": 0},
             statistically_significant=None,
-            practically_significant=bool(inconsistent_fields),
-            evidence=(
-                "; ".join(inconsistent_fields[:5])
-                if inconsistent_fields
-                else "All compared conditions share identical model, weights, input subset, batching, and TF32 settings."
-            ),
+            practically_significant=bool(discrepancies),
+            evidence=cfg_evidence,
             suggested_diagnostic_action=(
-                "Align TF32, weights, batch size, and timing subset across conditions before comparing latency."
-                if inconsistent_fields
+                "Inspect per-session discrepancies (TF32, timing subset fingerprint, weights, missing fields, "
+                "condition coverage, or incomplete/duplicate trial indices); non-comparable sessions must not pass."
+                if discrepancies
                 else "None required."
             ),
         )
     )
 
-    # 3. Numerical parity across FP32 conditions
+    # 3. Numerical parity across FP32 conditions (checked per-session when session_parity_checks is supplied)
     parity_failures: list[str] = []
     max_logit_seen = 0.0
     min_agree_seen = 1.0
-    for cname, pchk in parity_checks.items():
-        mad_max = float(pchk.get("max_abs_logit_diff", 0.0))
-        agree = float(pchk.get("top1_agreement", 1.0))
-        max_logit_seen = max(max_logit_seen, mad_max)
-        min_agree_seen = min(min_agree_seen, agree)
-        if mad_max > thr.max_logit_abs_diff_fail or agree < thr.min_top1_agreement_fail:
-            parity_failures.append(f"{cname}(max_diff={mad_max:.2e}, agree={agree:.4f})")
+    parity_missing = False
+
+    if session_parity_checks is not None:
+        agg_parity, parity_meta_issues = aggregate_multisession_parity(
+            session_parity_checks,
+            expected_conditions=list(condition_summaries.keys()) if condition_summaries else None,
+        )
+        for p_issue in parity_meta_issues:
+            parity_failures.append(
+                f"{p_issue['session_id']}.{p_issue['condition']}({p_issue['reason']})"
+            )
+        for sid, pmap in sorted(session_parity_checks.items()):
+            for cname, pchk in sorted(pmap.items()):
+                if not isinstance(pchk, dict) or pchk.get("max_abs_logit_diff") is None or pchk.get("top1_agreement") is None:
+                    continue
+                mad_max = float(pchk["max_abs_logit_diff"])
+                agree = float(pchk["top1_agreement"])
+                max_logit_seen = max(max_logit_seen, mad_max)
+                min_agree_seen = min(min_agree_seen, agree)
+                if mad_max > thr.max_logit_abs_diff_fail or agree < thr.min_top1_agreement_fail:
+                    parity_failures.append(
+                        f"{sid}.{cname}(max_diff={mad_max:.2e}, agree={agree:.4f})"
+                    )
+        effective_parity_count = len(agg_parity)
+        parity_missing = len(session_parity_checks) == 0 or effective_parity_count == 0
+    else:
+        for cname, pchk in sorted(parity_checks.items()):
+            if not isinstance(pchk, dict) or pchk.get("max_abs_logit_diff") is None or pchk.get("top1_agreement") is None:
+                parity_failures.append(f"{cname}(missing_parity_metrics)")
+                continue
+            mad_max = float(pchk["max_abs_logit_diff"])
+            agree = float(pchk["top1_agreement"])
+            max_logit_seen = max(max_logit_seen, mad_max)
+            min_agree_seen = min(min_agree_seen, agree)
+            if mad_max > thr.max_logit_abs_diff_fail or agree < thr.min_top1_agreement_fail:
+                parity_failures.append(f"{cname}(max_diff={mad_max:.2e}, agree={agree:.4f})")
+        effective_parity_count = len(parity_checks)
+        parity_missing = effective_parity_count == 0
+
     checks.append(
         RegressionCheckResult(
             check_name="numerical_parity",
-            status="FAIL" if parity_failures else ("PASS" if parity_checks else "INCONCLUSIVE"),
+            status="FAIL" if parity_failures else ("INCONCLUSIVE" if parity_missing else "PASS"),
             metric="max_abs_logit_diff_and_top1_agreement",
             observed_value={"max_abs_logit_diff": max_logit_seen, "min_top1_agreement": min_agree_seen},
             reference_value={"max_abs_logit_diff": 0.0, "min_top1_agreement": 1.0},
@@ -618,7 +1252,12 @@ def evaluate_performance_stability(
             evidence=(
                 f"Parity violations: {', '.join(parity_failures)}"
                 if parity_failures
-                else f"All {len(parity_checks)} FP32 condition(s) matched reference (max_abs_diff={max_logit_seen:.2e}, min_top1_agree={min_agree_seen:.4f})."
+                else (
+                    "No numerical parity records available."
+                    if parity_missing
+                    else f"All {effective_parity_count} FP32 condition(s) matched reference across all audited sessions "
+                    f"(max_abs_diff={max_logit_seen:.2e}, min_top1_agree={min_agree_seen:.4f})."
+                )
             ),
             suggested_diagnostic_action=(
                 "Inspect parameter/input dtypes, autocast scope, and TF32 flags; FP32 paths diverged."
@@ -889,6 +1528,8 @@ def evaluate_performance_stability(
 
     return {
         "overall_status": overall,
+        "comparability_valid": bool(consistency["comparability_valid"]),
+        "configuration_discrepancies": discrepancies,
         "is_gpu_hardware_verification": bool(is_gpu_hardware_run),
         "environment_scope_note": (
             "Executed on real CUDA GPU hardware."

@@ -69,6 +69,12 @@ class TelemetryWindowSummary:
     num_samples: int
     used_nearest_fallback: bool
     coverage_ok: bool
+    has_in_window_sample: bool = False
+    expected_samples: float = 0.0
+    sample_coverage_ratio: float = 0.0
+    temporal_span_coverage_ratio: float = 0.0
+    max_internal_gap_ms: float | None = None
+    coverage_quality: str = "missing"  # "full", "partial", "nearest_fallback_only", "missing"
     sm_clock_mhz_mean: float | None = None
     sm_clock_mhz_min: float | None = None
     sm_clock_mhz_max: float | None = None
@@ -91,6 +97,25 @@ class TelemetryWindowSummary:
     host_ram_available_gb_min: float | None = None
     pstates_observed: list[str] = field(default_factory=list)
     clock_event_reasons_observed: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class TelemetryCompletenessAudit:
+    """Session-level telemetry completeness diagnostics distinguishing presence vs. coverage depth."""
+
+    expected_sample_count: float
+    actual_sample_count: int
+    effective_sampling_hz: float
+    max_gap_ms: float | None
+    num_windows_evaluated: int
+    window_presence_ratio: float | None
+    mean_sample_coverage_ratio: float | None
+    mean_temporal_span_coverage_ratio: float | None
+    nearest_fallback_usage_count: int
+    unavailable_hardware_fields: dict[str, str]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -145,6 +170,7 @@ class TelemetryOverheadReport:
     pair_order: list[list[str]]
     raw_disabled_ms: list[float]
     raw_enabled_ms: list[float]
+    estimator: str = "ratio_of_means_paired_bootstrap"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

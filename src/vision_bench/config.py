@@ -179,6 +179,12 @@ class BaselineStabilityConfig:
     max_clock_drop_warn_pct: float = 10.0
     max_clock_drop_fail_pct: float = 20.0
     min_trials_per_condition: int = 10
+    # Experiment G6 — Isolated-process memory residency ablation settings
+    residency_ablation_blocks: int = 3
+    residency_trials_per_process: int = 5
+    residency_include_r3_cast_context: bool = True
+    residency_use_subprocesses: bool = True
+    expected_timing_subset_fingerprint: str | None = None
 
 
 @dataclass
