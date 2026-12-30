@@ -97,9 +97,8 @@ def _build_mode_runner(
         if device.type != "cuda" and compile_mode == "reduce-overhead":
             # reduce-overhead uses CUDA Graphs which require a CUDA device
             raise RuntimeError("torch.compile(mode='reduce-overhead') requires CUDA for CUDAGraph trees")
-        # Clear dynamo state cleanly so each mode compiles fresh and measures honest cold compile time
-        if hasattr(torch, "_dynamo"):
-            torch._dynamo.reset()
+        # IMPORTANT: Do NOT call torch._dynamo.reset() per-mode inside a block, because
+        # resetting dynamo wipes previously compiled sibling modes before randomized trials!
         compiled_model = torch.compile(model, backend="inductor", mode=compile_mode)
         amp_dev = "cuda" if device.type == "cuda" else "cpu"
         use_mark_begin = (
@@ -121,11 +120,7 @@ def _build_mode_runner(
             # Clone output under reduce-overhead so CUDAGraph static output buffer is never aliased
             return out.clone() if _mark else out
 
-        def _cleanup_compiled() -> None:
-            if hasattr(torch, "_dynamo"):
-                torch._dynamo.reset()
-
-        return _step_compiled, _cleanup_compiled
+        return _step_compiled, lambda: None
 
     raise ValueError(f"Unknown Experiment H mode: {mode!r}")
 
@@ -218,6 +213,10 @@ def run_experiment_h(
             trials: list[dict[str, Any]] = []
 
             try:
+                # Reset Dynamo once per (model, batch_size) block BEFORE compiling any mode
+                if hasattr(torch, "_dynamo"):
+                    torch._dynamo.reset()
+
                 # 1. Initialize, measure cold compile + first-inference time, warmup, and capture parity logits
                 for mode in cfg.modes:
                     try:
@@ -290,6 +289,8 @@ def run_experiment_h(
                 for _, cleanup_fn in runners.values():
                     cleanup_fn()
                 runners.clear()
+                if hasattr(torch, "_dynamo"):
+                    torch._dynamo.reset()
                 del batches_dev
                 gc.collect()
                 if device.type == "cuda":

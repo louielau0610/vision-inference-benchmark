@@ -219,3 +219,16 @@ linux_compile:
     fig_names = {p.name for p in figs}
     assert "fig22_linux_docker_triton_compile.png" in fig_names
     assert "fig22_linux_docker_triton_compile.svg" in fig_names
+
+
+def test_build_mode_runner_does_not_reset_dynamo_between_sibling_modes() -> None:
+    """Prevent regression where calling _dynamo.reset() per-mode invalidates prior compiled modes."""
+    from vision_bench.benchmarks.exp_h_linux_compile import _build_mode_runner
+
+    loaded = _tiny_model("resnet50", "cpu")
+    with (
+        patch("torch._dynamo.reset") as mock_reset,
+        patch("torch.compile", side_effect=lambda m, **kw: m),
+    ):
+        _build_mode_runner("compile_default_bf16_amp", loaded, torch.device("cpu"))
+        assert mock_reset.call_count == 0
