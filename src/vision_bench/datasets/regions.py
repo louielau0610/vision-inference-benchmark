@@ -244,6 +244,9 @@ def select_coco_val_samples(
         "min_box_side": float(min_box_side),
         "total_regions": sum(len(e["boxes_xyxy"]) for e in entries),
         "dataset_fingerprint_v2": fp_v2,
+        "effective_dataset_fingerprint": fp_v2,
+        "source_manifest_fingerprint": None,
+        "is_derived_subset": False,
         "images": entries,
     }
 
@@ -314,6 +317,177 @@ def ensure_coco_val_subset(
     return subset_dir
 
 
+def _validate_and_slice_frozen_manifest(
+    mp: Path,
+    *,
+    num_images: int,
+    min_boxes_per_image: int,
+    max_boxes_per_image: int | None,
+    seed: int,
+) -> dict[str, Any]:
+    """Validate a frozen COCO sample manifest's integrity, apply effective bounds, and recompute fingerprints."""
+    raw_manifest = json.loads(mp.read_text(encoding="utf-8"))
+    if not isinstance(raw_manifest, dict) or not isinstance(raw_manifest.get("images"), list):
+        raise ValueError(f"Frozen sample manifest '{mp}' must be a JSON object containing an 'images' list.")
+
+    source_entries: list[dict[str, Any]] = raw_manifest["images"]
+    for idx, entry in enumerate(source_entries):
+        if (
+            not isinstance(entry, dict)
+            or "image_id" not in entry
+            or "file_name" not in entry
+            or not isinstance(entry.get("boxes_xyxy"), list)
+        ):
+            raise ValueError(f"Frozen sample manifest '{mp}' has invalid image entry at index {idx}.")
+        for box in entry["boxes_xyxy"]:
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                raise ValueError(
+                    f"Frozen sample manifest '{mp}' has malformed box in image {entry['image_id']!r}."
+                )
+
+    src_protocol = str(raw_manifest.get("sampling_protocol", "frozen_manifest"))
+    src_dataset_version = str(raw_manifest.get("dataset_version", COCO_DATASET_VERSION))
+    src_seed = int(raw_manifest.get("seed", seed))
+    src_min_boxes = int(raw_manifest.get("min_boxes_per_image", min_boxes_per_image))
+    src_max_boxes = (
+        int(raw_manifest["max_boxes_per_image"])
+        if raw_manifest.get("max_boxes_per_image") is not None
+        else None
+    )
+    src_min_box_side = float(raw_manifest.get("min_box_side", 16.0))
+    src_total_regions = sum(len(e["boxes_xyxy"]) for e in source_entries)
+
+    if raw_manifest.get("num_images") is not None and int(raw_manifest["num_images"]) != len(source_entries):
+        raise ValueError(
+            f"Frozen sample manifest '{mp}' num_images={raw_manifest['num_images']} "
+            f"does not match len(images)={len(source_entries)}."
+        )
+    if raw_manifest.get("total_regions") is not None and int(raw_manifest["total_regions"]) != src_total_regions:
+        raise ValueError(
+            f"Frozen sample manifest '{mp}' total_regions={raw_manifest['total_regions']} "
+            f"does not match actual box count {src_total_regions}."
+        )
+
+    verified_source_fp_v2 = compute_coco_selection_fingerprint(
+        source_entries,
+        protocol_version=src_protocol,
+        dataset_version=src_dataset_version,
+        seed=src_seed,
+        min_boxes_per_image=src_min_boxes,
+        max_boxes_per_image=src_max_boxes,
+        min_box_side=src_min_box_side,
+    )
+    declared_fp_v2 = raw_manifest.get("dataset_fingerprint_v2")
+    if declared_fp_v2 is not None and str(declared_fp_v2) != verified_source_fp_v2:
+        raise ValueError(
+            f"Frozen sample manifest '{mp}' failed source dataset_fingerprint_v2 integrity check: "
+            f"declared={declared_fp_v2!r}, computed={verified_source_fp_v2!r}."
+        )
+
+    verified_source_fp_v1 = fingerprint_strings(
+        [f"coco_{e['image_id']}:{len(e['boxes_xyxy'])}" for e in source_entries]
+    )
+    declared_fp_v1 = raw_manifest.get("historical_fingerprint_v1")
+    if declared_fp_v1 is not None and str(declared_fp_v1) != verified_source_fp_v1:
+        raise ValueError(
+            f"Frozen sample manifest '{mp}' failed source historical_fingerprint_v1 integrity check: "
+            f"declared={declared_fp_v1!r}, computed={verified_source_fp_v1!r}."
+        )
+
+    if num_images < 0:
+        raise ValueError(f"num_images must be non-negative, got {num_images}.")
+    effective_min_boxes = max(src_min_boxes, int(min_boxes_per_image))
+    if src_max_boxes is not None and max_boxes_per_image is not None:
+        effective_max_boxes: int | None = min(src_max_boxes, int(max_boxes_per_image))
+    elif max_boxes_per_image is not None:
+        effective_max_boxes = int(max_boxes_per_image)
+    else:
+        effective_max_boxes = src_max_boxes
+
+    eligible_source = [e for e in source_entries if len(e["boxes_xyxy"]) >= effective_min_boxes]
+    if len(eligible_source) < num_images:
+        raise ValueError(
+            f"Requested {num_images} images from frozen manifest '{mp}' with "
+            f"min_boxes_per_image={effective_min_boxes}, but only {len(eligible_source)} eligible images exist."
+        )
+
+    entries: list[dict[str, Any]] = []
+    for src_e in eligible_source[:num_images]:
+        boxes = [[float(c) for c in b] for b in src_e["boxes_xyxy"]]
+        if effective_max_boxes is not None:
+            boxes = boxes[:effective_max_boxes]
+        entry_copy = dict(src_e)
+        entry_copy["boxes_xyxy"] = boxes
+        entries.append(entry_copy)
+
+    effective_fp_v2 = compute_coco_selection_fingerprint(
+        entries,
+        protocol_version=src_protocol,
+        dataset_version=src_dataset_version,
+        seed=src_seed,
+        min_boxes_per_image=effective_min_boxes,
+        max_boxes_per_image=effective_max_boxes,
+        min_box_side=src_min_box_side,
+    )
+    effective_fp_v1 = fingerprint_strings(
+        [f"coco_{e['image_id']}:{len(e['boxes_xyxy'])}" for e in entries]
+    )
+    is_exact_source_match = (
+        len(entries) == len(source_entries)
+        and effective_min_boxes == src_min_boxes
+        and effective_max_boxes == src_max_boxes
+        and effective_fp_v2 == verified_source_fp_v2
+        and all(
+            str(a["image_id"]) == str(b["image_id"])
+            and a["boxes_xyxy"] == [[float(c) for c in box] for box in b["boxes_xyxy"]]
+            for a, b in zip(entries, source_entries, strict=True)
+        )
+    )
+
+    selection: dict[str, Any] = {
+        "schema_version": str(raw_manifest.get("schema_version", "1.0")),
+        "dataset_version": src_dataset_version,
+        "sampling_protocol": src_protocol,
+        "seed": src_seed,
+        "num_images": len(entries),
+        "min_boxes_per_image": effective_min_boxes,
+        "max_boxes_per_image": effective_max_boxes,
+        "min_box_side": src_min_box_side,
+        "total_regions": sum(len(e["boxes_xyxy"]) for e in entries),
+        "dataset_fingerprint_v2": effective_fp_v2,
+        "effective_dataset_fingerprint": effective_fp_v2,
+        "effective_fingerprint_v1": effective_fp_v1,
+        "source_manifest_fingerprint": verified_source_fp_v2,
+        "source_manifest_num_images": len(source_entries),
+        "source_manifest_total_regions": src_total_regions,
+        "source_manifest_min_boxes_per_image": src_min_boxes,
+        "source_manifest_max_boxes_per_image": src_max_boxes,
+        "is_derived_subset": not is_exact_source_match,
+        "images": entries,
+    }
+    if "historical_fingerprint_v1" in raw_manifest:
+        selection["source_historical_fingerprint_v1"] = verified_source_fp_v1
+    if "historical_run_id" in raw_manifest:
+        selection["source_historical_run_id"] = raw_manifest["historical_run_id"]
+
+    if is_exact_source_match:
+        if "historical_fingerprint_v1" in raw_manifest:
+            selection["historical_fingerprint_v1"] = verified_source_fp_v1
+        if "historical_run_id" in raw_manifest:
+            selection["historical_run_id"] = raw_manifest["historical_run_id"]
+        if "note" in raw_manifest:
+            selection["note"] = raw_manifest["note"]
+    else:
+        selection["note"] = (
+            f"Derived subset ({len(entries)}/{len(source_entries)} images, "
+            f"{selection['total_regions']}/{src_total_regions} regions; "
+            f"min_boxes={effective_min_boxes}, max_boxes={effective_max_boxes}) "
+            f"from frozen manifest (source_fp={verified_source_fp_v2}). "
+            "Does not represent the full unmodified historical sample."
+        )
+    return selection
+
+
 def load_coco_selection(
     data_dir: str | Path,
     *,
@@ -327,24 +501,14 @@ def load_coco_selection(
     """Resolve deterministic COCO selection (or explicit frozen sample manifest) and cache images."""
     if sample_manifest_path is not None:
         mp = Path(sample_manifest_path)
-        selection = json.loads(mp.read_text(encoding="utf-8"))
-        entries = list(selection["images"])[:num_images]
-        if max_boxes_per_image is not None:
-            for e in entries:
-                e["boxes_xyxy"] = list(e["boxes_xyxy"])[:max_boxes_per_image]
-        selection = dict(selection)
-        selection["images"] = entries
-        selection["num_images"] = len(entries)
-        selection["total_regions"] = sum(len(e["boxes_xyxy"]) for e in entries)
-        if "dataset_fingerprint_v2" not in selection:
-            selection["dataset_fingerprint_v2"] = compute_coco_selection_fingerprint(
-                entries,
-                protocol_version=str(selection.get("sampling_protocol", "frozen_manifest")),
-                seed=int(selection.get("seed", seed)),
-                min_boxes_per_image=int(selection.get("min_boxes_per_image", min_boxes_per_image)),
-                max_boxes_per_image=max_boxes_per_image,
-            )
-        img_dir = ensure_coco_images_cached(data_dir=data_dir, entries=entries, download=download)
+        selection = _validate_and_slice_frozen_manifest(
+            mp,
+            num_images=num_images,
+            min_boxes_per_image=min_boxes_per_image,
+            max_boxes_per_image=max_boxes_per_image,
+            seed=seed,
+        )
+        img_dir = ensure_coco_images_cached(data_dir=data_dir, entries=selection["images"], download=download)
         return selection, img_dir
 
     ann_json = ensure_coco_val_annotations(data_dir=data_dir, download=download)

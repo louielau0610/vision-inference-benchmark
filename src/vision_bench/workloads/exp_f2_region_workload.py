@@ -279,6 +279,8 @@ def run_experiment_f2(
         ),
         "dataset": cfg.dataset,
         "dataset_fingerprint": dataset_fp,
+        "source_manifest_fingerprint": selection_meta.get("source_manifest_fingerprint"),
+        "is_derived_subset": bool(selection_meta.get("is_derived_subset", False)),
         "sampling_protocol": selection_meta.get(
             "sampling_protocol",
             COCO_SAMPLING_PROTOCOL_VERSION if cfg.dataset == "coco_regions" else "synthetic_deterministic",
