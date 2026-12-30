@@ -30,8 +30,10 @@ jobs:
           pip install --no-deps -e .
           pip install pytest
 
-      - name: Audit committed full_gpu artifacts (read-only)
-        run: vision-bench provenance --input results/full_gpu
+      - name: Audit committed full_gpu and baseline_stability artifacts (read-only)
+        run: |
+          vision-bench provenance --input results/full_gpu
+          vision-bench provenance --input results/baseline_stability
 
       - name: Run cross-platform provenance, migration & script routing tests
         run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
@@ -65,8 +67,10 @@ jobs:
       - name: Check environment diagnostics
         run: vision-bench doctor
 
-      - name: Audit committed full_gpu artifacts (read-only)
-        run: vision-bench provenance --input results/full_gpu
+      - name: Audit committed full_gpu and baseline_stability artifacts (read-only)
+        run: |
+          vision-bench provenance --input results/full_gpu
+          vision-bench provenance --input results/baseline_stability
 
       - name: Validate GPU suite orchestration script (syntax & dry-run)
         run: |

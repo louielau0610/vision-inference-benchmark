@@ -210,10 +210,23 @@ def plot_gpu_telemetry_timeline(
         )
     axes[3].set_ylabel("Pass Latency\n(ms)")
     axes[3].set_xlabel("Elapsed Session Time (seconds, monotonic-clock aligned)")
-    axes[3].set_ylim(bottom=0)
-    axes[3].legend(loc="upper right", ncol=2, fontsize=7.5)
+    y_max_lat = max((float(tr["latency_ms"]) for tr in trials), default=100.0)
+    axes[3].set_ylim(0, y_max_lat * 1.18)
+    axes[3].legend(loc="lower right", ncol=2, fontsize=7.5, framealpha=0.92)
 
-    # Mark trial block boundaries lightly across all 4 panels
+    # Mark warmup-to-timed transition and trial block boundaries lightly across all 4 panels
+    first_timed_t = min(float(tr["start_mono"]) - t0 for tr in trials)
+    for ax in axes:
+        ax.axvline(first_timed_t, color=PALETTE["charcoal"], linestyle="--", linewidth=1.0, alpha=0.75)
+    axes[0].text(
+        first_timed_t + 1.0,
+        axes[0].get_ylim()[1] * 0.94,
+        "Timed Randomized Blocks →",
+        fontsize=7.8,
+        color=PALETTE["charcoal"],
+        va="top",
+    )
+
     block_starts = sorted(
         {
             min(float(tr["start_mono"]) - t0 for tr in trials if tr["trial_index"] == ti)
@@ -349,24 +362,28 @@ def plot_timing_methodology_comparison(exp_g: dict[str, Any], out_dir: Path) -> 
         linewidth=0.7,
         zorder=2,
     )
+    all_pts = [float(tr["latency_ms"]) for tr in trials if tr.get("method_label") in set(order)]
+    ci_tops = [m + h for m, h in zip(means, hi_err, strict=True)]
+    y_ceil = max([*ci_tops, *all_pts, 1.0]) * 1.16
+
     for i, key in enumerate(order):
         pts = [float(tr["latency_ms"]) for tr in trials if tr.get("method_label") == key]
         if pts:
             jitter = rng.uniform(-0.14, 0.14, size=len(pts))
-            ax.scatter(i + jitter, pts, color="#111827", s=18, alpha=0.65, zorder=4)
+            ax.scatter(i + jitter, pts, color="#111827", s=20, alpha=0.70, zorder=4)
         ax.text(
             i,
-            means[i] + hi_err[i] + max(means) * 0.02,
+            means[i] + hi_err[i] + y_ceil * 0.018,
             f"{means[i]:.1f} ms",
             ha="center",
             va="bottom",
-            fontsize=8.5,
+            fontsize=8.4,
             fontweight="bold",
         )
 
     ax.set_xticks(x)
     ax.set_xticklabels([TIMING_SHORT[k] for k in order], fontsize=8.8)
-    ax.set_ylim(0, max(means) * 1.18)
+    ax.set_ylim(0, y_ceil)
     ax.set_ylabel("Strict FP32 Total Pass Latency (ms, n=250)")
     ax.set_title(
         f"Timing Methodology Comparison: Per-Batch Sync vs. Whole-Pass CUDA Event vs. Wall-Clock\n"
@@ -395,11 +412,13 @@ def plot_adaptive_controlled_reeval(exp_g: dict[str, Any], out_dir: Path) -> lis
             f"static_{lp}",
             f"adaptive_{lp}_margin_{tau:g}",
         ]
+        lp_disp = lp.replace("_", " ").upper()
         pol_labels = [
             "Strict FP32\n(TF32=False)",
-            f"Static\n{lp.upper()}",
-            f"Adaptive {lp.upper()}\n(margin τ={tau:g})",
+            f"Static\n{lp_disp}",
+            f"Adaptive {lp_disp}\n(margin τ={tau:g})",
         ]
+        pretty_model = {"vit_b_16": "ViT-B/16", "resnet50": "ResNet-50"}.get(mname, mname)
         psums = entry["policy_summaries"]
         rel250 = entry["reliability_250"]
         means = [float(psums[k]["mean"]) for k in pol_keys]
@@ -432,26 +451,26 @@ def plot_adaptive_controlled_reeval(exp_g: dict[str, Any], out_dir: Path) -> lis
         for i, (pk, mv) in enumerate(zip(pol_keys, means, strict=True)):
             sp = (fp32_m / mv) if mv > 0 else 1.0
             rinfo = rel250.get(pk, {})
-            flips = rinfo.get("residual_top1_flips_vs_fp32", 0)
+            flips = int(rinfo.get("residual_top1_flips_vs_fp32", 0))
+            flip_word = "flip" if flips == 1 else "flips"
             fb_pct = float(rinfo.get("fallback_rate", 0.0)) * 100.0
             note = f"{mv:.1f} ms\n({sp:.2f}×)"
             if i == 1:
-                note += f"\n{flips} flips/250"
+                note += f"\n{flips} {flip_word}/250"
             elif i == 2:
-                note += f"\nFB {fb_pct:.1f}%, {flips} flips"
+                note += f"\nFB {fb_pct:.1f}%, {flips} {flip_word}"
             ax.text(i, mv + hi_e[i] + max(means) * 0.025, note, ha="center", va="bottom", fontsize=8.1, fontweight="bold")
 
         ax.set_xticks(x)
         ax.set_xticklabels(pol_labels, fontsize=8.8)
         ax.set_ylim(0, max(means) * 1.28)
         ax.set_ylabel("Matched Pass Latency (ms, n=250)")
-        ax.set_title(f"{mname} (B={entry['batch_size']}, {entry['num_sessions']} Sessions)")
+        ax.set_title(f"{pretty_model} (B={entry['batch_size']}, {entry['num_sessions']} Sessions)")
 
     fig.suptitle(
         "Controlled Re-evaluation of Adaptive Precision Under Verified FP32 Baselines",
         fontsize=12.0,
         fontweight="bold",
-        y=1.02,
     )
-    fig.tight_layout()
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     return save_figure(fig, out_dir / "fig20_adaptive_controlled_reeval")

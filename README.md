@@ -24,8 +24,8 @@ Most vision inference benchmarks report throughput alone, omitting numerical dri
 
 1. **Low-precision flips concentrate at decision boundaries — and observable low-precision margins predict them with `0.980–1.000` AUROC (Experiments B & F).**
    Across 58,875 paired Imagenette evaluations (`n=3,925`), all `169` observed Top-1 flips occurred at `FP32 margin < 0.10`. On the disjoint 70% held-out split (`n=2,747`), observable low-precision `margin` and `logit_gap` achieve **0.979–1.000 AUROC** (matching the non-deployable FP32 oracle), whereas `max_prob` (`0.885–0.985`) and `neg_entropy` (`0.698–0.874`) require 4×–8× higher fallback rates for the same residual risk.
-2. **Real executed adaptive precision retains up to `2.71×–2.99×` speedup with `0/2,747` residual flips on compute-bound models — but fails on launch-bound small batches (Experiment F).**
-   At `B=32` (`K=10` interleaved trials), `ViT-B/16 bf16_amp` with `margin τ=0.02` (`0.8%` fallback) achieves **`2.71×`** vs. FP32 (retaining `98.6%` of static `2.75×`) with `0/2,747` residual flips, and `ResNet-50 bf16_amp τ=0.02` (`3.6%` fallback) delivers **`2.16×`** with `0/2,747` flips. Conversely, on launch-bound `MobileNetV3-Large bf16_amp B=32`, `τ=0.10` (`14%` fallback across 8/8 batches) runs **`0.94×` slower than pure FP32** (`249.5 ms` vs. `178.6 ms` analytical proxy — exposing `+71.0 ms` real micro-batch overhead).
+2. **Controlled GPU telemetry & baseline stability testing revises ViT-B/16 adaptive speedup (`2.47×`) and explains historical FP32 baseline drift (Experiments F & G).**
+   Under 3 independent process-isolated sessions with live 10 Hz NVML telemetry (`B=32`, `n=250`), strict FP32 `ViT-B/16` agrees within `-0.23%` to `+1.12%` across all 7 AMP/Cast/residency contexts (`0.0` max logit diff, `Jaccard=1.0` identical CUTLASS FP32 SDPA kernels), ruling out intrinsic AMP-vs-Cast FP32 drift while live telemetry reproduces transient laptop power-cap excursions (`3,954 ms` at `34.6 W / 1,373 MHz`). Under matched telemetry-verified baselines (`BF16 AMP`, `margin τ=0.02`), `ViT-B/16` delivers **`2.46×`** (`2.465×`, revising historical `2.71×` downward by `-9%` due to degraded historical FP32 state) and `ResNet-50` delivers **`2.13×`** (corroborating historical `2.16×`), while launch-bound `MobileNetV3-Large B=32 τ=0.10` slows to **`0.94×`**. See [docs/baseline_stability.md](docs/baseline_stability.md) and [docs/gpu_telemetry.md](docs/gpu_telemetry.md).
 3. **2×2 controlled ablation isolates multi-region optimization speedup (`2.78×`) and attributes 100% of numerical flips to pixel resampling rather than `channels_last` (Experiment E).**
    Moving 256 real region crops (`ResNet-50`, `fp16_amp`) from `PIL CPU + NCHW` (`710.2 ms`) to `GPU Tensor + channels_last` (`255.1 ms`) delivers **`2.78×` speedup (`-64.1%` latency, `1,004 reg/s`)**. Direct pairwise audits prove **`0/256` Top-1 flips** for both `gpu_nchw vs. gpu_channels_last` (`logit MAE 0.00047`) and `pil_nchw vs. pil_channels_last`, while `pil_nchw vs. gpu_nchw` and `pil_nchw vs. gpu_channels_last` flip the **exact same 11/256 low-margin regions (`Jaccard = 1.0`)** due to `0.282` uint8 pixel MAE between PIL bilinear and GPU `F.interpolate`.
 4. **Shared-image patch reuse + batched focal crops + `FP16 AMP` speeds up dual-view `ViT-B/16` region encoding by `4.11×` on 50 COCO 2017 scenes — while naive view-disagreement fallback fails (Experiment F2).**
@@ -41,9 +41,9 @@ Most vision inference benchmarks report throughput alone, omitting numerical dri
 
 | Architecture (`B=32`) | Best Static Precision | Speedup vs. FP32 | Static Flips / 2,747 | Adaptive Margin τ=0.02 Speedup | Adaptive Residual Flips | When to Prefer Static vs. Adaptive |
 |---|---|---:|---:|---:|---:|---|
-| **ResNet-50** | `fp16_amp` / `bf16_amp` | 2.57× / 2.47× | 2 (0.07%) / 11 (0.40%) | 2.24× / **2.16×** | **0** / **0** | Static `fp16_amp` suffices for ≥99.9% parity; adaptive excels under `bf16` |
+| **ResNet-50** | `fp16_amp` / `bf16_amp` | 2.57× / 2.47× (`2.38×` ctrl) | 2 (0.07%) / 11 (0.40%) | 2.24× / **2.13×** (`2.16×` hist) | **0** / **0** | Static `fp16_amp` suffices for ≥99.9% parity; adaptive excels under `bf16` |
 | **MobileNetV3-Large** | `fp16_cast` / `bf16_amp` | 1.98× / 1.62× | 4 (0.15%) / 37 (1.35%) | 1.57× / 1.16× (`1.53×` @ `B=64`) | **0** / 4 (`0` @ `τ=0.05`) | Static `fp16_cast` dominates at `B≤32`; adaptive `logit_gap` helps `bf16` at `B=64` |
-| **ViT-B/16** | `fp16_cast` / `bf16_amp` | 3.11× / 2.75× | **0** (0.00%) / 3 (0.11%) | 2.97× / **2.71×** | **0** / **0** | Static `fp16_cast` is flip-free; adaptive `bf16_amp` retains 98.6% throughput at 0 flips |
+| **ViT-B/16** | `fp16_cast` / `bf16_amp` | 3.11× / `2.52×` ctrl (`2.75×` hist) | **0** (0.00%) / 3 (0.11%) | 2.97× / **2.46×** (`2.71×` hist) | **0** / **0** | Static `fp16_cast` is flip-free; controlled `bf16_amp` retains 97.7% throughput at 0 flips |
 
 Full held-out calibration tables, Clopper–Pearson statistical resolution analysis, stage-by-stage latency breakdowns, and real-vs-linear overhead comparisons are documented in [docs/adaptive_precision.md](docs/adaptive_precision.md).
 
@@ -101,6 +101,7 @@ pytest -q -m "not gpu"
 | **E — Profiling & 2×2 Ablation** | `vision-bench profile --config configs/profiling.yaml` | Single-run `torch.profiler` vs. multi-trial 2×2 (`PIL/GPU × NCHW/NHWC`) parity attribution | [docs/methodology.md](docs/methodology.md), [fig9](assets/fig9_profiling_ab.png) |
 | **F — Adaptive Precision** | `vision-bench adaptive --config configs/adaptive.yaml` | Calibrated low-precision fallback policies & real online GPU latency (`B=1..64`, `K=10`) | [docs/adaptive_precision.md](docs/adaptive_precision.md), [fig10](assets/fig10_adaptive_risk_throughput_pareto.png)–[fig14](assets/fig14_adaptive_runtime_overhead.png) |
 | **F2 — Region Vision Workload** | `vision-bench workload --config configs/region_workload.yaml` | Shared-image ViT-B/16 patch pooling + batched focal crops on 50 COCO 2017 scenes | [docs/region_workloads.md](docs/region_workloads.md), [fig15](assets/fig15_region_workload_scaling.png) |
+| **G — Telemetry & FP32 Stability** | `vision-bench stability --config configs/baseline_stability.yaml` | NVML telemetry, controlled FP32 stability (`G0`–`G5`), timing audit, `torch.profiler`, adaptive re-eval | [docs/baseline_stability.md](docs/baseline_stability.md), [docs/gpu_telemetry.md](docs/gpu_telemetry.md), [fig16](assets/fig16_fp32_baseline_contexts.png)–[fig20](assets/fig20_adaptive_controlled_reeval.png) |
 
 ---
 
@@ -111,6 +112,7 @@ Every published result under `results/full_gpu/` is serialized in canonical **UT
 - **Read-only artifact verification** (checks on-disk bytes against committed manifests; does not modify files or re-execute models):
   ```bash
   vision-bench provenance --input results/full_gpu
+  vision-bench provenance --input results/baseline_stability
   ```
 - **Regenerating reports and figures offline** (fails fast if any integrity check fails; historical warnings such as `migrated_legacy` or `git_dirty` are surfaced without blocking):
   ```bash
