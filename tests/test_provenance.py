@@ -8,10 +8,13 @@ from pathlib import Path
 import pytest
 
 from vision_bench.benchmarks.runner import run_benchmark_suite
+from vision_bench.cli import main as cli_main
 from vision_bench.config import load_config
 from vision_bench.env_info import collect_environment_info
+from vision_bench.io_utils import detect_line_endings, write_text_canonical
 from vision_bench.provenance import (
     SUITE_MANIFEST_FILENAME,
+    ProvenanceIntegrityError,
     begin_experiment_run,
     finalize_experiment_run,
     load_suite_manifest,
@@ -108,12 +111,18 @@ def test_sequential_incremental_execution_and_config_isolation(tmp_path: Path) -
     assert audit.is_valid is True
     assert set(audit.experiments_audited) == {"exp_a_batch_scaling", "exp_c_region_batching"}
 
-    # Report embeds provenance table
+    # Report embeds provenance table & every produced text artifact uses canonical LF bytes
     report_path, _ = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs")
     report_text = report_path.read_text(encoding="utf-8")
     assert "Provenance & Reproducibility Audit" in report_text
     assert run_a_id in report_text
     assert run_c_id in report_text
+
+    for produced in out_dir.rglob("*"):
+        if produced.is_file() and produced.suffix in {".json", ".csv", ".md"}:
+            raw = produced.read_bytes()
+            assert b"\r" not in raw, f"CRLF detected in newly produced artifact {produced}"
+            assert detect_line_endings(raw) in {"LF", "NONE"}
 
 
 def test_interrupted_failed_missing_and_stale_artifact_detection(tmp_path: Path) -> None:
@@ -289,3 +298,76 @@ def test_audit_without_manifest_warns_cleanly(tmp_path: Path, has_manifest: bool
     assert audit.has_suite_manifest is has_manifest
     assert audit.is_valid is False
     assert audit.warnings
+
+
+def test_report_refuses_corrupted_artifacts_by_default_and_allows_explicit_diagnostic_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out_dir = tmp_path / "results"
+    cfg_path = tmp_path / "cfg.yaml"
+    _write_mini_config(cfg_path, out_dir, tmp_path / "data", tmp_path / "cache")
+    cfg = load_config(cfg_path)
+    run_benchmark_suite(cfg, only_experiment="exp_a")
+
+    # Tamper with raw JSON output
+    exp_a_json = out_dir / "exp_a_batch_scaling.json"
+    write_text_canonical(exp_a_json, exp_a_json.read_text(encoding="utf-8") + "\n")
+
+    # Default formal report MUST fail fast and NOT write report.md
+    with pytest.raises(ProvenanceIntegrityError) as exc_info:
+        generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_blocked")
+    err_msg = str(exc_info.value)
+    assert "exp_a_batch_scaling" in err_msg
+    assert "exp_a_batch_scaling.json" in err_msg
+    assert "expected" in err_msg and "actual" in err_msg and "recovery" in err_msg
+    assert not (out_dir / "report.md").exists()
+
+    # CLI report command MUST return non-zero exit code 2
+    code = cli_main(["report", "--input", str(out_dir), "--figures-dir", str(tmp_path / "figs_cli")])
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "Artifact integrity validation failed" in captured.err
+    assert not (out_dir / "report.md").exists()
+
+    # Explicit --allow-unverified generates a clearly stamped diagnostic report
+    code_diag = cli_main(
+        [
+            "report",
+            "--input",
+            str(out_dir),
+            "--figures-dir",
+            str(tmp_path / "figs_diag"),
+            "--allow-unverified",
+        ]
+    )
+    assert code_diag == 0
+    diag_text = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_text
+    assert "Integrity Valid**: False" in diag_text
+
+
+def test_historical_legacy_warnings_do_not_block_formal_report(tmp_path: Path) -> None:
+    out_dir = tmp_path / "legacy_ok"
+    out_dir.mkdir()
+    write_text_canonical(
+        out_dir / "exp_a_batch_scaling.json",
+        json.dumps(
+            {
+                "experiment": "exp_a_batch_scaling",
+                "dataset_provenance": {"name": "synthetic_gaussian", "seed": 42},
+                "records": [],
+            },
+            indent=2,
+        )
+        + "\n",
+    )
+    migrate_legacy_results(out_dir)
+    audit = validate_suite_manifest(out_dir)
+    assert audit.is_valid is True
+    assert any("migrated legacy provenance" in w for w in audit.warnings)
+
+    report_path, _ = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_leg")
+    assert report_path.exists()
+    txt = report_path.read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" not in txt
+    assert "migrated legacy provenance" in txt

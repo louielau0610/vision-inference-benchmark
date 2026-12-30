@@ -68,18 +68,23 @@ See [docs/region_workloads.md](docs/region_workloads.md) for complete tables, ev
 ## 5. Quick Start
 
 ```bash
-# 1. Install (CPU-only: replace onnx-gpu with onnx)
-python -m venv .venv
-pip install -e ".[dev,onnx-gpu]"
+# 1. Clone the repository
+git clone https://github.com/louielau0610/vision-inference-benchmark.git
+cd vision-inference-benchmark
 
-# 2. Verify environment, GPU/CUDA stack, and ONNX Runtime providers
+# 2. Verify published benchmark artifacts (stdlib-only, no PyTorch required)
+pip install --no-deps -e .
+vision-bench provenance --input results/full_gpu
+
+# 3. Install runtime & dev dependencies (CPU-only: replace onnx-gpu with onnx)
+pip install -e ".[dev,onnx-gpu]"
 vision-bench doctor
 
-# 3. Fast CPU-friendly smoke test (~1 minute, no GPU required)
+# 4. Run a fast CPU smoke test (~1 minute, no GPU required)
 vision-bench run --config configs/quickstart.yaml
 vision-bench report --input results/quickstart
 
-# 4. Run full automated unit, provenance, parity, and workload test suite
+# 5. Run the automated test suite (CPU + cross-platform integrity)
 pytest -q -m "not gpu"
 ```
 
@@ -99,16 +104,27 @@ pytest -q -m "not gpu"
 
 ---
 
-## 7. Reproducibility
+## 7. Artifact Integrity & Reproducibility
 
-Every figure and table can be audited and regenerated offline from committed raw JSON/CSV records under `results/full_gpu/`:
+Every published result under `results/full_gpu/` is serialized in canonical **UTF-8 LF** format (enforced via `.gitattributes` and `vision_bench.io_utils`) and tracked with per-run SHA-256 checksums and exact byte sizes in `suite_manifest.json` and `runs/<run_id>/provenance.json`.
 
-```bash
-vision-bench provenance --input results/full_gpu
-vision-bench report --input results/full_gpu --figures-dir assets
-```
+- **Read-only artifact verification** (checks on-disk bytes against committed manifests; does not modify files or re-execute models):
+  ```bash
+  vision-bench provenance --input results/full_gpu
+  ```
+- **Regenerating reports and figures offline** (fails fast if any integrity check fails; historical warnings such as `migrated_legacy` or `git_dirty` are surfaced without blocking):
+  ```bash
+  vision-bench report --input results/full_gpu --figures-dir results/full_gpu/figures
+  ```
+- **Running selected or full GPU experiments** (supports `--dry-run`, `--only`, and `--output-dir`):
+  ```bash
+  bash scripts/run_all_gpu.sh --dry-run
+  bash scripts/run_all_gpu.sh --only doctor,f,f2,provenance --output-dir results/custom_gpu
+  # Windows PowerShell:
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -DryRun
+  ```
 
-Full setup instructions, per-run provenance semantics, legacy artifact migration notes, and Colab GPU notebook instructions are in [docs/reproducibility.md](docs/reproducibility.md) and [notebooks/colab_gpu_benchmark.ipynb](notebooks/colab_gpu_benchmark.ipynb).
+Full setup instructions, canonical serialization rules, warning vs. error semantics, legacy migration records, and Colab GPU notebook instructions are in [docs/reproducibility.md](docs/reproducibility.md) and [notebooks/colab_gpu_benchmark.ipynb](notebooks/colab_gpu_benchmark.ipynb).
 
 ---
 

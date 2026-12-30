@@ -7,7 +7,37 @@ on:
     branches: [main]
 
 jobs:
+  artifact-integrity:
+    name: Artifact Integrity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository (raw committed bytes)
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight stdlib-only package + pytest (no PyTorch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-deps -e .
+          pip install pytest
+
+      - name: Audit committed full_gpu artifacts (read-only)
+        run: vision-bench provenance --input results/full_gpu
+
+      - name: Run cross-platform provenance & canonical LF regression tests
+        run: pytest -v tests/test_cross_platform_integrity.py
+
   lint-and-test:
+    name: Lint & Full CPU Suite (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -35,5 +65,13 @@ jobs:
       - name: Check environment diagnostics
         run: vision-bench doctor
 
-      - name: Run unit & CPU integration test suite
+      - name: Audit committed full_gpu artifacts (read-only)
+        run: vision-bench provenance --input results/full_gpu
+
+      - name: Validate GPU suite orchestration script (syntax & dry-run)
+        run: |
+          bash -n scripts/run_all_gpu.sh
+          bash scripts/run_all_gpu.sh --dry-run --output-dir results/ci_dry_run
+
+      - name: Run full unit & CPU integration test suite
         run: pytest -q -m "not gpu"
