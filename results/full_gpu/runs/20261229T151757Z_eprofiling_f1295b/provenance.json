@@ -81,31 +81,73 @@
       "role": "environment",
       "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
       "run_relative_path": "environment.json",
-      "size_bytes": 1413,
-      "sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac"
+      "size_bytes": 1367,
+      "sha256": "72f8f89795acbbb920508ca12a1e3d5858809d35564507ff18613e0d65e4452e"
     },
     {
       "role": "config_resolved",
       "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
       "run_relative_path": "config_resolved.json",
-      "size_bytes": 402,
-      "sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2"
+      "size_bytes": 383,
+      "sha256": "219f0a9e82d8b752ea191e3c9b4db9aa28b455f71f7894b3a6ee63027ce83ba5"
     },
     {
       "role": "raw_json",
       "relative_path": "exp_e_profiling.json",
       "run_relative_path": "exp_e_profiling.json",
-      "size_bytes": 82950,
-      "sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84"
+      "size_bytes": 80615,
+      "sha256": "d04a0f21b59b43a95c81f94c77fa65dd7aa06572ce346340136f1befff64cb98"
     },
     {
       "role": "summary_csv",
       "relative_path": "exp_e_profiling.csv",
       "run_relative_path": "exp_e_profiling.csv",
-      "size_bytes": 2138,
-      "sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5"
+      "size_bytes": 2133,
+      "sha256": "01e067ac87f49ffef33e0447d6dba8fcbb8e97e2fcfcf49bc9e966a58bb01a4d"
     }
   ],
   "error_message": null,
-  "notes": ""
+  "notes": "",
+  "canonical_lf_migration": {
+    "migrated_utc": "2026-12-30T02:27:09.596378+00:00",
+    "reason": "Normalized historical Windows CRLF bytes to canonical LF without modifying data content.",
+    "artifacts": [
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
+        "pre_migration_size_bytes": 1413,
+        "pre_migration_sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac",
+        "canonical_lf_size_bytes": 1367,
+        "canonical_lf_sha256": "72f8f89795acbbb920508ca12a1e3d5858809d35564507ff18613e0d65e4452e"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
+        "pre_migration_size_bytes": 402,
+        "pre_migration_sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2",
+        "canonical_lf_size_bytes": 383,
+        "canonical_lf_sha256": "219f0a9e82d8b752ea191e3c9b4db9aa28b455f71f7894b3a6ee63027ce83ba5"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "exp_e_profiling.json",
+        "pre_migration_size_bytes": 82950,
+        "pre_migration_sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84",
+        "canonical_lf_size_bytes": 80615,
+        "canonical_lf_sha256": "d04a0f21b59b43a95c81f94c77fa65dd7aa06572ce346340136f1befff64cb98"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "exp_e_profiling.csv",
+        "pre_migration_size_bytes": 2138,
+        "pre_migration_sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5",
+        "canonical_lf_size_bytes": 2133,
+        "canonical_lf_sha256": "01e067ac87f49ffef33e0447d6dba8fcbb8e97e2fcfcf49bc9e966a58bb01a4d"
+      }
+    ]
+  }
 }
