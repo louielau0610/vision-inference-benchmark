@@ -37,8 +37,12 @@ jobs:
           vision-bench provenance --input results/baseline_stability_g6
           vision-bench provenance --input results/linux_docker_validation
 
-      - name: Run cross-platform provenance, migration & script routing tests
-        run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
+      - name: Run cross-platform provenance, script routing & 20-case diagnostic eval harness tests
+        run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py tests/test_diagnose_eval_harness.py
+
+      - name: Run zero-hallucination provenance-gated diagnostics across all 4 suites
+        run: |
+          vision-bench diagnose --input results/full_gpu results/baseline_stability results/baseline_stability_g6 results/linux_docker_validation
 
   docker-container-audit:
     name: Docker Container Audit (Non-Root Linux)
@@ -63,12 +67,14 @@ jobs:
               vision-bench:audit provenance --input "results/${suite}"
           done
 
-      - name: Run stdlib provenance and orchestration tests inside audit container
+      - name: Run stdlib provenance, diagnostic eval harness & orchestration tests inside audit container
         run: |
           docker run --rm --entrypoint pytest \
             -v "${PWD}/results:/workspace/results:ro" \
             -v "${PWD}/scripts:/workspace/scripts:ro" \
-            vision-bench:audit -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
+            vision-bench:audit -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py tests/test_diagnose_eval_harness.py
+          docker run --rm -v "${PWD}/results:/workspace/results:ro" \
+            vision-bench:audit diagnose --input results/full_gpu results/baseline_stability results/baseline_stability_g6 results/linux_docker_validation
 
   lint-and-test:
     name: Lint & Full CPU Suite (Python ${{ matrix.python-version }})

@@ -121,6 +121,12 @@ Every published result under `results/full_gpu/` is serialized in canonical **UT
   docker build -f docker/Dockerfile.cpu --target audit -t vision-bench:audit .
   docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/linux_docker_validation
   ```
+- **Evidence-grounded automated diagnostics** (pure stdlib, zero-hallucination provenance sandbox + post-generation numeric/citation verifier; supports both `vision-inference-benchmark` and `DrosoNav` manifests):
+  ```bash
+  vision-bench diagnose --input results/full_gpu results/baseline_stability results/baseline_stability_g6 results/linux_docker_validation
+  ```
+  See [docs/agentic_diagnostics.md](docs/agentic_diagnostics.md) for the 3-layer verifier architecture and 20-case adversarial evaluation harness (`100%` unverified rejection, `0%` hallucination escape).
+
 - **Regenerating reports and figures offline** (fails fast if any integrity check fails; cross-experiment historical overlays require an explicit verified `--historical-results-dir`):
   ```bash
   vision-bench report --input results/full_gpu --figures-dir results/full_gpu/figures
