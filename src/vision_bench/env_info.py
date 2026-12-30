@@ -17,6 +17,8 @@ from typing import Any
 import psutil
 import torch
 
+from vision_bench.io_utils import write_json_canonical
+
 
 @dataclass
 class GPUInfo:
@@ -74,8 +76,7 @@ class EnvironmentReport:
         return json.dumps(self.to_dict(), indent=indent)
 
     def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.to_json(indent=2), encoding="utf-8")
+        write_json_canonical(path, self.to_dict())
 
 
 def _detect_cpu_model() -> str:

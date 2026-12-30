@@ -13,6 +13,7 @@ from PIL import Image
 
 from vision_bench.batching.types import ImageRegions, RegionBox
 from vision_bench.datasets.imagenette import ensure_imagenette
+from vision_bench.io_utils import write_json_canonical
 from vision_bench.logging_utils import get_logger
 
 logger = get_logger("datasets.regions")
@@ -197,10 +198,7 @@ def ensure_coco_val_subset(
             }
         )
 
-    manifest_path.write_text(
-        json.dumps({"seed": seed, "images": manifest_entries}, indent=2),
-        encoding="utf-8",
-    )
+    write_json_canonical(manifest_path, {"seed": seed, "images": manifest_entries})
     logger.info("Cached COCO val2017 subset (%d images) at %s", len(manifest_entries), subset_dir)
     return subset_dir
 

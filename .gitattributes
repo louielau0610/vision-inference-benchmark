@@ -1,0 +1,36 @@
+# Canonical LF line endings for cross-platform reproducibility and SHA-256 artifact integrity.
+* text=auto eol=lf
+
+# Checked-in benchmark artifacts must always check out with identical LF bytes on Linux and Windows.
+results/**/*.json text eol=lf
+results/**/*.csv text eol=lf
+results/**/*.md text eol=lf
+
+# Source code, configs, docs, notebooks, and scripts.
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.csv text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=lf
+*.ipynb text eol=lf
+*.svg text eol=lf
+Makefile text eol=lf
+LICENSE text eol=lf
+
+# Binary assets must never undergo line-ending normalization.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.pt binary
+*.pth binary
+*.onnx binary
