@@ -49,6 +49,9 @@ onnx-gpu = [
 clip = [
     "open_clip_torch>=2.24",
 ]
+telemetry = [
+    "nvidia-ml-py>=12.535.0",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=4.1",
