@@ -10,8 +10,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from vision_bench.io_utils import write_text_canonical
 from vision_bench.logging_utils import get_logger
 from vision_bench.provenance import (
+    ProvenanceIntegrityError,
     ProvenanceValidationReport,
     load_suite_manifest,
     validate_suite_manifest,
@@ -817,14 +819,28 @@ def _write_markdown_report(
     provenance_audit: ProvenanceValidationReport | None = None,
     exp_f: dict[str, Any] | None = None,
     exp_f2: dict[str, Any] | None = None,
+    unverified_diagnostic: bool = False,
 ) -> Path:
     """Generate a traceable Markdown summary report from raw JSON results."""
     lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
 
+    if unverified_diagnostic and provenance_audit is not None and not provenance_audit.is_valid:
+        lines.extend(
+            [
+                "> [!CAUTION]",
+                "> **UNVERIFIED DIAGNOSTIC REPORT — ARTIFACT INTEGRITY CHECKS FAILED.**",
+                "> Generated via explicit `--allow-unverified` override. Results below have NOT passed",
+                "> SHA-256 / manifest provenance verification and must NOT be cited as verified benchmark outputs.",
+                "",
+            ]
+        )
+
     if provenance_audit is not None:
         lines.extend(["## Provenance & Reproducibility Audit", ""])
         lines.append(
-            f"- **Suite Manifest Present**: {provenance_audit.has_suite_manifest} | **Integrity Valid**: {provenance_audit.is_valid}"
+            f"- **Suite Manifest Present**: {provenance_audit.has_suite_manifest} | "
+            f"**Integrity Valid**: {provenance_audit.is_valid} | "
+            f"**Artifacts Verified**: {provenance_audit.artifacts_verified}/{provenance_audit.artifacts_checked}"
         )
         if provenance_audit.experiment_summaries:
             lines.append("")
@@ -1059,21 +1075,31 @@ def _write_markdown_report(
         lines.append("")
 
     report_path = input_dir / "report.md"
-    report_path.write_text("\n".join(lines), encoding="utf-8")
+    write_text_canonical(report_path, "\n".join(lines) + "\n")
     return report_path
 
 
 def generate_all_reports_and_figures(
     input_dir: str | Path,
     figures_dir: str | Path | None = None,
+    allow_unverified: bool = False,
 ) -> tuple[Path, list[Path]]:
-    """Read raw experiment JSONs from input_dir and generate figures + Markdown report."""
+    """Read raw experiment JSONs from input_dir and generate figures + Markdown report.
+
+    By default (`allow_unverified=False`), refuses to generate a formal report when
+    suite_manifest.json is present and artifact integrity checks fail (missing files,
+    checksum/size mismatches, inconsistent mappings, or invalid active run references).
+    Historical provenance warnings (e.g. migrated_legacy, git_dirty) do NOT block reporting.
+    """
     in_path = Path(input_dir)
     if not in_path.exists():
         raise FileNotFoundError(f"Results directory not found: {in_path}")
 
-    # Validate suite manifest provenance and resolve active artifact paths via manifest when present
+    # Strictly read-only provenance & artifact integrity audit
     provenance_audit = validate_suite_manifest(in_path)
+    if provenance_audit.has_suite_manifest and not provenance_audit.is_valid and not allow_unverified:
+        raise ProvenanceIntegrityError(provenance_audit)
+
     manifest_exps: dict[str, Any] = (
         load_suite_manifest(in_path).get("experiments", {})
         if provenance_audit.has_suite_manifest
@@ -1149,6 +1175,7 @@ def generate_all_reports_and_figures(
         provenance_audit=provenance_audit,
         exp_f=exp_f,
         exp_f2=exp_f2,
+        unverified_diagnostic=(allow_unverified and not provenance_audit.is_valid),
     )
     logger.info("Generated %d figure files and report at %s", len(generated), report_path)
     return report_path, generated
