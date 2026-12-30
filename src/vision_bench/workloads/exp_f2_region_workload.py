@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gc
-import json
 import random
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,11 @@ from scipy.stats import spearmanr
 
 from vision_bench.batching.types import ImageRegions, RegionBox
 from vision_bench.config import RegionWorkloadConfig
-from vision_bench.datasets.regions import build_synthetic_region_workload, ensure_coco_val_subset
+from vision_bench.datasets.regions import (
+    COCO_SAMPLING_PROTOCOL_VERSION,
+    build_synthetic_region_workload,
+    load_coco_selection,
+)
 from vision_bench.logging_utils import get_logger
 from vision_bench.metrics.stats import paired_difference_ci, summarize_samples
 from vision_bench.metrics.timing import (
@@ -37,20 +40,23 @@ def _load_variable_coco_workload(
     min_boxes: int,
     max_boxes: int,
     seed: int,
-) -> list[ImageRegions]:
-    """Load real COCO 2017 val images preserving natural variable ground-truth box counts."""
-    subset_dir = ensure_coco_val_subset(
+    download: bool = True,
+    sample_manifest_path: str | Path | None = None,
+) -> tuple[list[ImageRegions], dict[str, Any]]:
+    """Load real COCO 2017 val images via cache-independent deterministic selection."""
+    selection, img_dir = load_coco_selection(
         data_dir=data_dir,
-        max_images=num_images,
+        num_images=num_images,
         min_boxes_per_image=min_boxes,
+        max_boxes_per_image=max_boxes,
         seed=seed,
-        download=True,
+        download=download,
+        sample_manifest_path=sample_manifest_path,
     )
-    manifest = json.loads((subset_dir / "manifest.json").read_text(encoding="utf-8"))
-    entries = manifest["images"][:num_images]
+    entries = selection["images"]
     workload: list[ImageRegions] = []
     for entry in entries:
-        img_path = subset_dir / "images" / entry["file_name"]
+        img_path = img_dir / entry["file_name"]
         with Image.open(img_path) as img:
             rgb = img.convert("RGB")
         image_id = f"coco_{entry['image_id']}"
@@ -65,7 +71,7 @@ def _load_variable_coco_workload(
             for idx, b in enumerate(entry["boxes_xyxy"][:max_boxes])
         ]
         workload.append(ImageRegions(image_id=image_id, image=rgb, regions=boxes))
-    return workload
+    return workload, selection
 
 
 def run_experiment_f2(
@@ -81,26 +87,27 @@ def run_experiment_f2(
     tf32_state = configure_tf32(allow_tf32)
     rng = random.Random(seed)
 
+    selection_meta: dict[str, Any] = {}
     if cfg.dataset == "coco_regions":
-        workload = _load_variable_coco_workload(
+        workload, selection_meta = _load_variable_coco_workload(
             data_dir=data_dir,
             num_images=cfg.num_images,
             min_boxes=cfg.min_regions_per_image,
             max_boxes=cfg.max_regions_per_image,
             seed=seed,
+            sample_manifest_path=cfg.sample_manifest_path,
         )
+        dataset_fp = str(selection_meta["dataset_fingerprint_v2"])
     else:
         workload = build_synthetic_region_workload(
             num_images=cfg.num_images,
             regions_per_image=cfg.min_regions_per_image,
             seed=seed,
         )
+        dataset_fp = fingerprint_strings([f"{w.image_id}:{len(w.regions)}" for w in workload])
 
     box_counts = [len(w.regions) for w in workload]
     total_regions = sum(box_counts)
-    dataset_fp = fingerprint_strings(
-        [f"{w.image_id}:{len(w.regions)}" for w in workload]
-    )
 
     loaded = load_model(cfg.backbone, pretrained=pretrained, device=device)
     model_meta = describe_model_metadata(loaded)
@@ -272,6 +279,15 @@ def run_experiment_f2(
         ),
         "dataset": cfg.dataset,
         "dataset_fingerprint": dataset_fp,
+        "source_manifest_fingerprint": selection_meta.get("source_manifest_fingerprint"),
+        "is_derived_subset": bool(selection_meta.get("is_derived_subset", False)),
+        "sampling_protocol": selection_meta.get(
+            "sampling_protocol",
+            COCO_SAMPLING_PROTOCOL_VERSION if cfg.dataset == "coco_regions" else "synthetic_deterministic",
+        ),
+        "legacy_fingerprint_v1": fingerprint_strings(
+            [f"{w.image_id}:{len(w.regions)}" for w in workload]
+        ),
         "box_count_summary": {
             "num_images": len(workload),
             "total_regions": total_regions,

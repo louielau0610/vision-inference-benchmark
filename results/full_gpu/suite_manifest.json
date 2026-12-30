@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0",
-  "updated_utc": "2026-12-29T17:04:45.744102+00:00",
+  "updated_utc": "2026-12-30T02:27:09.709356+00:00",
   "experiments": {
     "exp_a_batch_scaling": {
       "run_id": "legacy_exp_a_batch_scaling",
@@ -25,15 +25,15 @@
           "role": "raw_json",
           "relative_path": "exp_a_batch_scaling.json",
           "run_relative_path": null,
-          "size_bytes": 134353,
-          "sha256": "db8440044d440bb005953dca0c6d22f6331f8eb02089c35e862bbf23fd0e3d86"
+          "size_bytes": 130392,
+          "sha256": "6d636f16fd4ca9678511b353c9918f9deaf1181a73593f8c1d78d763b7688af6"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_a_batch_scaling.csv",
           "run_relative_path": null,
-          "size_bytes": 27101,
-          "sha256": "7a9ad06323777c197565d1c650963a3de165f25dd3e05b6139f1b7e9120054d0"
+          "size_bytes": 27028,
+          "sha256": "b293cb72012ed8363f6570f7e7661c929203e28ebb8b5b25c3963d3262fa24e4"
         }
       ]
     },
@@ -60,15 +60,15 @@
           "role": "raw_json",
           "relative_path": "exp_b_precision_reliability.json",
           "run_relative_path": null,
-          "size_bytes": 83123,
-          "sha256": "53291642abc51590979bedf10c567468afede028340e3767f2decbe7dd77fc71"
+          "size_bytes": 80771,
+          "sha256": "be92f2a25e1a53cceadb47ed4574c3f6509c26a7d1870e89a160abd09ad7ce76"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_b_precision_reliability.csv",
           "run_relative_path": null,
-          "size_bytes": 9471,
-          "sha256": "f7f650c5950ff99ce6b32c98099ea62e5c5a9db76a622c2e6222016f0f914f82"
+          "size_bytes": 9452,
+          "sha256": "ae400a140ead8b17fed51400a370d9a6f9371ec650db892e14ec0a5f2f5409b6"
         }
       ]
     },
@@ -94,15 +94,15 @@
           "role": "raw_json",
           "relative_path": "exp_c_region_batching.json",
           "run_relative_path": null,
-          "size_bytes": 106915,
-          "sha256": "44488fb52a80e0e148b0625864d8d621190cb3191c2d99613e19c114ece1b252"
+          "size_bytes": 103641,
+          "sha256": "619f9a49c8a65fa9d8292016562069bc8ad043f98771e210a4f0de924c822cfc"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_c_region_batching.csv",
           "run_relative_path": null,
-          "size_bytes": 21230,
-          "sha256": "6df90350e6fe57724224a826508b86d1a2a5644137d7b5094be07eacb0f78268"
+          "size_bytes": 21181,
+          "sha256": "a02f93d17e4abd675646123d98b6f3faadb975d393c6efaabf4439dc42db854a"
         }
       ]
     },
@@ -129,15 +129,15 @@
           "role": "raw_json",
           "relative_path": "exp_d_backend_comparison.json",
           "run_relative_path": null,
-          "size_bytes": 113051,
-          "sha256": "82f16a4834ba89ec58ec1e7d5cf02198207b58636062bf3fb1b4acce2e7e7b7e"
+          "size_bytes": 109939,
+          "sha256": "acb74ce139a59ea2ac799e37be018b43b3cb17ba38f5d15ecb58b9607c4d95a1"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_d_backend_comparison.csv",
           "run_relative_path": null,
-          "size_bytes": 31538,
-          "sha256": "078b5a6e5e20a7655a833d23f0ce40ec428182774ecef906fdfdf87bb6073a29"
+          "size_bytes": 31465,
+          "sha256": "e4f7128aa4ceb0f0b3a125300da267f830b1ca60ff5436e9a8f1d5fd203c2f6e"
         }
       ]
     },
@@ -162,29 +162,29 @@
           "role": "environment",
           "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
           "run_relative_path": "environment.json",
-          "size_bytes": 1413,
-          "sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac"
+          "size_bytes": 1367,
+          "sha256": "72f8f89795acbbb920508ca12a1e3d5858809d35564507ff18613e0d65e4452e"
         },
         {
           "role": "config_resolved",
           "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
           "run_relative_path": "config_resolved.json",
-          "size_bytes": 402,
-          "sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2"
+          "size_bytes": 383,
+          "sha256": "219f0a9e82d8b752ea191e3c9b4db9aa28b455f71f7894b3a6ee63027ce83ba5"
         },
         {
           "role": "raw_json",
           "relative_path": "exp_e_profiling.json",
           "run_relative_path": "exp_e_profiling.json",
-          "size_bytes": 82950,
-          "sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84"
+          "size_bytes": 80615,
+          "sha256": "d04a0f21b59b43a95c81f94c77fa65dd7aa06572ce346340136f1befff64cb98"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_e_profiling.csv",
           "run_relative_path": "exp_e_profiling.csv",
-          "size_bytes": 2138,
-          "sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5"
+          "size_bytes": 2133,
+          "sha256": "01e067ac87f49ffef33e0447d6dba8fcbb8e97e2fcfcf49bc9e966a58bb01a4d"
         }
       ]
     },
@@ -209,29 +209,29 @@
           "role": "environment",
           "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
           "run_relative_path": "environment.json",
-          "size_bytes": 1413,
-          "sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8"
+          "size_bytes": 1367,
+          "sha256": "7382125e3ac87d21473dda1be9d7691d2b3ba87e0d2a4deb3a53358c2178c776"
         },
         {
           "role": "config_resolved",
           "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
           "run_relative_path": "config_resolved.json",
-          "size_bytes": 570,
-          "sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b"
+          "size_bytes": 541,
+          "sha256": "b81d4840e956b7c56dcc236f243bc23ab19902e988590622d66437ffe60d77dd"
         },
         {
           "role": "raw_json",
           "relative_path": "exp_f2_region_workload.json",
           "run_relative_path": "exp_f2_region_workload.json",
-          "size_bytes": 18031,
-          "sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32"
+          "size_bytes": 17524,
+          "sha256": "a6c76135d3b57b4a3cb6cd3fc73727be97b2568ca68a6914ed7345748de21395"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_f2_region_workload.csv",
           "run_relative_path": "exp_f2_region_workload.csv",
-          "size_bytes": 4692,
-          "sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315"
+          "size_bytes": 4684,
+          "sha256": "6d3f732699511e564e758a9c69f4f21db800bf1b0b1a9b03199e948d583cf1b4"
         }
       ]
     },
@@ -258,29 +258,29 @@
           "role": "environment",
           "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/environment.json",
           "run_relative_path": "environment.json",
-          "size_bytes": 1413,
-          "sha256": "81dc1675888f758c00a384adf3bc2171507f1d0eddcb18e5775f9b23683af9ec"
+          "size_bytes": 1367,
+          "sha256": "e656293e0f22899158dd0289eb793d146eaa45d5b4b097e3a01acd99e3dfb446"
         },
         {
           "role": "config_resolved",
           "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/config_resolved.json",
           "run_relative_path": "config_resolved.json",
-          "size_bytes": 1078,
-          "sha256": "66054a4bb184dd617fd758442d2cd321988a2332ab31cec154b60e81a36fa25e"
+          "size_bytes": 1018,
+          "sha256": "be746eb832f413a93a281e957b5339aa5622b1fec892690b7ecd168f830dd3fb"
         },
         {
           "role": "raw_json",
           "relative_path": "exp_f_adaptive_precision.json",
           "run_relative_path": "exp_f_adaptive_precision.json",
-          "size_bytes": 1986774,
-          "sha256": "7c6846df34864e9bde0cb7feeff17460bf4a7d1e9de4aeb8920adfaa458122c8"
+          "size_bytes": 1934062,
+          "sha256": "be0c7ca5a97e6ca0142d4a872373ec7c2b71ea6ce113fc5fa453e5dbebbfedfe"
         },
         {
           "role": "summary_csv",
           "relative_path": "exp_f_adaptive_precision.csv",
           "run_relative_path": "exp_f_adaptive_precision.csv",
-          "size_bytes": 191863,
-          "sha256": "99125a2bb6fcfc61626fade35b0758cdcdd788e298db38294e304c2c4df19d70"
+          "size_bytes": 191502,
+          "sha256": "414fa85ab3ff0145914ff9c9188aa3284e52fb27b29f298c71933fbba582ee10"
         }
       ]
     }
@@ -357,5 +357,192 @@
       "provenance_path": "runs/20261229T154007Z_fadaptivep_38d55e/provenance.json",
       "completed_utc": "2026-12-29T17:04:45.665883+00:00"
     }
-  ]
+  ],
+  "canonical_lf_migration": {
+    "migrated_utc": "2026-12-30T02:27:09.596378+00:00",
+    "reason": "Normalized historical Windows CRLF artifact bytes to canonical UTF-8 LF for cross-platform SHA-256 verification.",
+    "migrated_artifact_count": 20,
+    "artifacts": [
+      {
+        "experiment": "exp_a_batch_scaling",
+        "run_id": "legacy_exp_a_batch_scaling",
+        "relative_path": "exp_a_batch_scaling.json",
+        "pre_migration_size_bytes": 134353,
+        "pre_migration_sha256": "db8440044d440bb005953dca0c6d22f6331f8eb02089c35e862bbf23fd0e3d86",
+        "canonical_lf_size_bytes": 130392,
+        "canonical_lf_sha256": "6d636f16fd4ca9678511b353c9918f9deaf1181a73593f8c1d78d763b7688af6"
+      },
+      {
+        "experiment": "exp_a_batch_scaling",
+        "run_id": "legacy_exp_a_batch_scaling",
+        "relative_path": "exp_a_batch_scaling.csv",
+        "pre_migration_size_bytes": 27101,
+        "pre_migration_sha256": "7a9ad06323777c197565d1c650963a3de165f25dd3e05b6139f1b7e9120054d0",
+        "canonical_lf_size_bytes": 27028,
+        "canonical_lf_sha256": "b293cb72012ed8363f6570f7e7661c929203e28ebb8b5b25c3963d3262fa24e4"
+      },
+      {
+        "experiment": "exp_b_precision_reliability",
+        "run_id": "legacy_exp_b_precision_reliability",
+        "relative_path": "exp_b_precision_reliability.json",
+        "pre_migration_size_bytes": 83123,
+        "pre_migration_sha256": "53291642abc51590979bedf10c567468afede028340e3767f2decbe7dd77fc71",
+        "canonical_lf_size_bytes": 80771,
+        "canonical_lf_sha256": "be92f2a25e1a53cceadb47ed4574c3f6509c26a7d1870e89a160abd09ad7ce76"
+      },
+      {
+        "experiment": "exp_b_precision_reliability",
+        "run_id": "legacy_exp_b_precision_reliability",
+        "relative_path": "exp_b_precision_reliability.csv",
+        "pre_migration_size_bytes": 9471,
+        "pre_migration_sha256": "f7f650c5950ff99ce6b32c98099ea62e5c5a9db76a622c2e6222016f0f914f82",
+        "canonical_lf_size_bytes": 9452,
+        "canonical_lf_sha256": "ae400a140ead8b17fed51400a370d9a6f9371ec650db892e14ec0a5f2f5409b6"
+      },
+      {
+        "experiment": "exp_c_region_batching",
+        "run_id": "legacy_exp_c_region_batching",
+        "relative_path": "exp_c_region_batching.json",
+        "pre_migration_size_bytes": 106915,
+        "pre_migration_sha256": "44488fb52a80e0e148b0625864d8d621190cb3191c2d99613e19c114ece1b252",
+        "canonical_lf_size_bytes": 103641,
+        "canonical_lf_sha256": "619f9a49c8a65fa9d8292016562069bc8ad043f98771e210a4f0de924c822cfc"
+      },
+      {
+        "experiment": "exp_c_region_batching",
+        "run_id": "legacy_exp_c_region_batching",
+        "relative_path": "exp_c_region_batching.csv",
+        "pre_migration_size_bytes": 21230,
+        "pre_migration_sha256": "6df90350e6fe57724224a826508b86d1a2a5644137d7b5094be07eacb0f78268",
+        "canonical_lf_size_bytes": 21181,
+        "canonical_lf_sha256": "a02f93d17e4abd675646123d98b6f3faadb975d393c6efaabf4439dc42db854a"
+      },
+      {
+        "experiment": "exp_d_backend_comparison",
+        "run_id": "legacy_exp_d_backend_comparison",
+        "relative_path": "exp_d_backend_comparison.json",
+        "pre_migration_size_bytes": 113051,
+        "pre_migration_sha256": "82f16a4834ba89ec58ec1e7d5cf02198207b58636062bf3fb1b4acce2e7e7b7e",
+        "canonical_lf_size_bytes": 109939,
+        "canonical_lf_sha256": "acb74ce139a59ea2ac799e37be018b43b3cb17ba38f5d15ecb58b9607c4d95a1"
+      },
+      {
+        "experiment": "exp_d_backend_comparison",
+        "run_id": "legacy_exp_d_backend_comparison",
+        "relative_path": "exp_d_backend_comparison.csv",
+        "pre_migration_size_bytes": 31538,
+        "pre_migration_sha256": "078b5a6e5e20a7655a833d23f0ce40ec428182774ecef906fdfdf87bb6073a29",
+        "canonical_lf_size_bytes": 31465,
+        "canonical_lf_sha256": "e4f7128aa4ceb0f0b3a125300da267f830b1ca60ff5436e9a8f1d5fd203c2f6e"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/environment.json",
+        "pre_migration_size_bytes": 1413,
+        "pre_migration_sha256": "d4dc6f75e43e315253b9543b1a77608cc5912c2cc9c21072b99738630bad94ac",
+        "canonical_lf_size_bytes": 1367,
+        "canonical_lf_sha256": "72f8f89795acbbb920508ca12a1e3d5858809d35564507ff18613e0d65e4452e"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "runs/20261229T151757Z_eprofiling_f1295b/config_resolved.json",
+        "pre_migration_size_bytes": 402,
+        "pre_migration_sha256": "c294f1e6b488668d520a6f07b184702955a2024ea6fb22448167eb0e020abaa2",
+        "canonical_lf_size_bytes": 383,
+        "canonical_lf_sha256": "219f0a9e82d8b752ea191e3c9b4db9aa28b455f71f7894b3a6ee63027ce83ba5"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "exp_e_profiling.json",
+        "pre_migration_size_bytes": 82950,
+        "pre_migration_sha256": "96de67e3d25cbe323b3aacd671a120606119626ac11d410281ecd18a435d9c84",
+        "canonical_lf_size_bytes": 80615,
+        "canonical_lf_sha256": "d04a0f21b59b43a95c81f94c77fa65dd7aa06572ce346340136f1befff64cb98"
+      },
+      {
+        "experiment": "exp_e_profiling",
+        "run_id": "20261229T151757Z_eprofiling_f1295b",
+        "relative_path": "exp_e_profiling.csv",
+        "pre_migration_size_bytes": 2138,
+        "pre_migration_sha256": "3467972e8f2f72600c75ddd7107d25ab53370364ad3d35a88f597c35db2f5fa5",
+        "canonical_lf_size_bytes": 2133,
+        "canonical_lf_sha256": "01e067ac87f49ffef33e0447d6dba8fcbb8e97e2fcfcf49bc9e966a58bb01a4d"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
+        "pre_migration_size_bytes": 1413,
+        "pre_migration_sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8",
+        "canonical_lf_size_bytes": 1367,
+        "canonical_lf_sha256": "7382125e3ac87d21473dda1be9d7691d2b3ba87e0d2a4deb3a53358c2178c776"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
+        "pre_migration_size_bytes": 570,
+        "pre_migration_sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b",
+        "canonical_lf_size_bytes": 541,
+        "canonical_lf_sha256": "b81d4840e956b7c56dcc236f243bc23ab19902e988590622d66437ffe60d77dd"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "exp_f2_region_workload.json",
+        "pre_migration_size_bytes": 18031,
+        "pre_migration_sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32",
+        "canonical_lf_size_bytes": 17524,
+        "canonical_lf_sha256": "a6c76135d3b57b4a3cb6cd3fc73727be97b2568ca68a6914ed7345748de21395"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "exp_f2_region_workload.csv",
+        "pre_migration_size_bytes": 4692,
+        "pre_migration_sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315",
+        "canonical_lf_size_bytes": 4684,
+        "canonical_lf_sha256": "6d3f732699511e564e758a9c69f4f21db800bf1b0b1a9b03199e948d583cf1b4"
+      },
+      {
+        "experiment": "exp_f_adaptive_precision",
+        "run_id": "20261229T154007Z_fadaptivep_38d55e",
+        "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/environment.json",
+        "pre_migration_size_bytes": 1413,
+        "pre_migration_sha256": "81dc1675888f758c00a384adf3bc2171507f1d0eddcb18e5775f9b23683af9ec",
+        "canonical_lf_size_bytes": 1367,
+        "canonical_lf_sha256": "e656293e0f22899158dd0289eb793d146eaa45d5b4b097e3a01acd99e3dfb446"
+      },
+      {
+        "experiment": "exp_f_adaptive_precision",
+        "run_id": "20261229T154007Z_fadaptivep_38d55e",
+        "relative_path": "runs/20261229T154007Z_fadaptivep_38d55e/config_resolved.json",
+        "pre_migration_size_bytes": 1078,
+        "pre_migration_sha256": "66054a4bb184dd617fd758442d2cd321988a2332ab31cec154b60e81a36fa25e",
+        "canonical_lf_size_bytes": 1018,
+        "canonical_lf_sha256": "be746eb832f413a93a281e957b5339aa5622b1fec892690b7ecd168f830dd3fb"
+      },
+      {
+        "experiment": "exp_f_adaptive_precision",
+        "run_id": "20261229T154007Z_fadaptivep_38d55e",
+        "relative_path": "exp_f_adaptive_precision.json",
+        "pre_migration_size_bytes": 1986774,
+        "pre_migration_sha256": "7c6846df34864e9bde0cb7feeff17460bf4a7d1e9de4aeb8920adfaa458122c8",
+        "canonical_lf_size_bytes": 1934062,
+        "canonical_lf_sha256": "be0c7ca5a97e6ca0142d4a872373ec7c2b71ea6ce113fc5fa453e5dbebbfedfe"
+      },
+      {
+        "experiment": "exp_f_adaptive_precision",
+        "run_id": "20261229T154007Z_fadaptivep_38d55e",
+        "relative_path": "exp_f_adaptive_precision.csv",
+        "pre_migration_size_bytes": 191863,
+        "pre_migration_sha256": "99125a2bb6fcfc61626fade35b0758cdcdd788e298db38294e304c2c4df19d70",
+        "canonical_lf_size_bytes": 191502,
+        "canonical_lf_sha256": "414fa85ab3ff0145914ff9c9188aa3284e52fb27b29f298c71933fbba582ee10"
+      }
+    ]
+  }
 }

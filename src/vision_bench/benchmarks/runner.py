@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import shutil
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -17,6 +15,7 @@ from vision_bench.benchmarks.exp_c_regions import run_experiment_c
 from vision_bench.benchmarks.exp_d_backends import run_experiment_d
 from vision_bench.config import SuiteConfig
 from vision_bench.env_info import EnvironmentReport, collect_environment_info
+from vision_bench.io_utils import write_json_canonical
 from vision_bench.logging_utils import get_logger
 from vision_bench.metrics.timing import resolve_device
 from vision_bench.profiling.profiler import run_experiment_e
@@ -29,8 +28,7 @@ logger = get_logger("benchmarks.runner")
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    write_json_canonical(path, payload)
 
 
 def _flatten_records_to_csv(records: list[dict[str, Any]], csv_path: Path) -> None:
@@ -58,7 +56,7 @@ def _flatten_records_to_csv(records: list[dict[str, Any]], csv_path: Path) -> No
         flat_rows.append(row)
     df = pd.DataFrame(flat_rows)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(csv_path, index=False)
+    df.to_csv(csv_path, index=False, lineterminator="\n")
 
 
 def _execute_tracked_experiment(
@@ -106,7 +104,7 @@ def _execute_tracked_experiment(
         run_json = run_dir / json_filename
         top_json = output_dir / json_filename
         _write_json(run_json, payload)
-        shutil.copy2(run_json, top_json)
+        top_json.write_bytes(run_json.read_bytes())
 
         artifacts: list[tuple[str, Path, Path | None]] = [("raw_json", top_json, run_json)]
 
@@ -114,7 +112,7 @@ def _execute_tracked_experiment(
             run_csv = run_dir / csv_filename
             top_csv = output_dir / csv_filename
             _flatten_records_to_csv(payload["records"], run_csv)
-            shutil.copy2(run_csv, top_csv)
+            top_csv.write_bytes(run_csv.read_bytes())
             artifacts.append(("summary_csv", top_csv, run_csv))
 
         finalize_experiment_run(
@@ -171,6 +169,20 @@ def run_benchmark_suite(
             return only_experiment == key
         return enabled
 
+    def _suite_meta(*, include_randomize: bool = True) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            "name": cfg.name,
+            "seed": cfg.seed,
+            "device": str(device),
+            "pretrained": cfg.pretrained,
+            "allow_tf32": cfg.allow_tf32,
+            "data_dir": str(cfg.data_dir),
+            "output_dir": str(cfg.output_dir),
+        }
+        if include_randomize:
+            meta["randomize_order"] = cfg.randomize_order
+        return meta
+
     if _should_run("exp_a", cfg.batch_scaling.enabled):
         logger.info("=== Running Experiment A: Batch Size Scaling ===")
         _execute_tracked_experiment(
@@ -183,14 +195,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "batch_scaling": asdict(cfg.batch_scaling),
             },
             measurement_protocol={
@@ -226,13 +231,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "precision_reliability": asdict(cfg.precision_reliability),
             },
             measurement_protocol={
@@ -266,14 +265,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "region_batching": asdict(cfg.region_batching),
             },
             measurement_protocol={
@@ -308,13 +300,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "backend_comparison": asdict(cfg.backend_comparison),
             },
             measurement_protocol={
@@ -348,13 +334,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "profiling": asdict(cfg.profiling),
             },
             measurement_protocol={
@@ -391,14 +371,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                    "randomize_order": cfg.randomize_order,
-                },
+                "suite": _suite_meta(include_randomize=True),
                 "adaptive_precision": asdict(cfg.adaptive_precision),
             },
             measurement_protocol={
@@ -435,13 +408,7 @@ def run_benchmark_suite(
             seed=cfg.seed,
             env=env_report,
             resolved_config={
-                "suite": {
-                    "name": cfg.name,
-                    "seed": cfg.seed,
-                    "device": str(device),
-                    "pretrained": cfg.pretrained,
-                    "allow_tf32": cfg.allow_tf32,
-                },
+                "suite": _suite_meta(include_randomize=False),
                 "region_workload": asdict(cfg.region_workload),
             },
             measurement_protocol={

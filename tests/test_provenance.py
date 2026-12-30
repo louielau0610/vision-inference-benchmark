@@ -8,14 +8,18 @@ from pathlib import Path
 import pytest
 
 from vision_bench.benchmarks.runner import run_benchmark_suite
+from vision_bench.cli import main as cli_main
 from vision_bench.config import load_config
 from vision_bench.env_info import collect_environment_info
+from vision_bench.io_utils import detect_line_endings, write_text_canonical
 from vision_bench.provenance import (
     SUITE_MANIFEST_FILENAME,
+    ProvenanceIntegrityError,
     begin_experiment_run,
     finalize_experiment_run,
     load_suite_manifest,
     migrate_legacy_results,
+    sha256_file,
     validate_suite_manifest,
 )
 from vision_bench.visualization.plots import generate_all_reports_and_figures
@@ -108,12 +112,18 @@ def test_sequential_incremental_execution_and_config_isolation(tmp_path: Path) -
     assert audit.is_valid is True
     assert set(audit.experiments_audited) == {"exp_a_batch_scaling", "exp_c_region_batching"}
 
-    # Report embeds provenance table
+    # Report embeds provenance table & every produced text artifact uses canonical LF bytes
     report_path, _ = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs")
     report_text = report_path.read_text(encoding="utf-8")
     assert "Provenance & Reproducibility Audit" in report_text
     assert run_a_id in report_text
     assert run_c_id in report_text
+
+    for produced in out_dir.rglob("*"):
+        if produced.is_file() and produced.suffix in {".json", ".csv", ".md"}:
+            raw = produced.read_bytes()
+            assert b"\r" not in raw, f"CRLF detected in newly produced artifact {produced}"
+            assert detect_line_endings(raw) in {"LF", "NONE"}
 
 
 def test_interrupted_failed_missing_and_stale_artifact_detection(tmp_path: Path) -> None:
@@ -289,3 +299,261 @@ def test_audit_without_manifest_warns_cleanly(tmp_path: Path, has_manifest: bool
     assert audit.has_suite_manifest is has_manifest
     assert audit.is_valid is False
     assert audit.warnings
+
+
+def test_report_refuses_corrupted_artifacts_by_default_and_allows_explicit_diagnostic_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out_dir = tmp_path / "results"
+    cfg_path = tmp_path / "cfg.yaml"
+    _write_mini_config(cfg_path, out_dir, tmp_path / "data", tmp_path / "cache")
+    cfg = load_config(cfg_path)
+    run_benchmark_suite(cfg, only_experiment="exp_a")
+
+    # Tamper with raw JSON output
+    exp_a_json = out_dir / "exp_a_batch_scaling.json"
+    write_text_canonical(exp_a_json, exp_a_json.read_text(encoding="utf-8") + "\n")
+
+    # Default formal report MUST fail fast and NOT write report.md
+    with pytest.raises(ProvenanceIntegrityError) as exc_info:
+        generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_blocked")
+    err_msg = str(exc_info.value)
+    assert "exp_a_batch_scaling" in err_msg
+    assert "exp_a_batch_scaling.json" in err_msg
+    assert "expected" in err_msg and "actual" in err_msg and "recovery" in err_msg
+    assert not (out_dir / "report.md").exists()
+
+    # CLI report command MUST return non-zero exit code 2
+    code = cli_main(["report", "--input", str(out_dir), "--figures-dir", str(tmp_path / "figs_cli")])
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "Artifact integrity validation failed" in captured.err
+    assert not (out_dir / "report.md").exists()
+
+    # Explicit --allow-unverified generates a clearly stamped diagnostic report in report_unverified.md
+    # without creating/overwriting verified formal report.md!
+    code_diag = cli_main(
+        [
+            "report",
+            "--input",
+            str(out_dir),
+            "--figures-dir",
+            str(tmp_path / "figs_diag"),
+            "--allow-unverified",
+        ]
+    )
+    assert code_diag == 0
+    assert not (out_dir / "report.md").exists()
+    assert (out_dir / "report_unverified.md").exists()
+    diag_text = (out_dir / "report_unverified.md").read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_text
+    assert "Integrity Valid**: False" in diag_text
+
+
+def test_formal_report_excludes_unregistered_and_orphan_experiment_artifacts(tmp_path: Path) -> None:
+    """Covers P0-2A & B: unregistered/tampered JSONs and orphan runs/ files NEVER leak into formal reports."""
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    suite = tmp_path / "partial_full_gpu"
+    shutil.copytree(repo_root / "results" / "full_gpu", suite)
+
+    # 1. Remove exp_f from suite_manifest.json while leaving & tampering exp_f_adaptive_precision.json on disk
+    m = json.loads((suite / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    del m["experiments"]["exp_f_adaptive_precision"]
+    # Also remove exp_c from manifest and delete top-level exp_c, leaving an orphan under runs/old_orphan/
+    del m["experiments"]["exp_c_region_batching"]
+    (suite / "exp_c_region_batching.json").unlink()
+    orphan_dir = suite / "runs" / "old_orphan_exp_c"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(repo_root / "results" / "full_gpu" / "exp_c_region_batching.json", orphan_dir / "exp_c_region_batching.json")
+    write_text_canonical(suite / SUITE_MANIFEST_FILENAME, json.dumps(m, indent=2) + "\n")
+
+    f_json = suite / "exp_f_adaptive_precision.json"
+    f_obj = json.loads(f_json.read_text(encoding="utf-8"))
+    f_obj["data_reuse_disclosure"] = "TAMPERED_UNREGISTERED_SENTINEL_12345"
+    write_text_canonical(f_json, json.dumps(f_obj, indent=2) + "\n")
+
+    # 2. Generate formal report on this valid partial suite (5 registered experiments: A, B, D, E, F2)
+    figs_dir = tmp_path / "formal_figs"
+    report_path, generated = generate_all_reports_and_figures(suite, figures_dir=figs_dir)
+    assert report_path.name == "report.md"
+    rep_txt = report_path.read_text(encoding="utf-8")
+
+    # Must warn about unregistered exp_f_adaptive_precision.json and STRICTLY exclude both Exp F and orphan Exp C!
+    assert "Unregistered experiment artifact" in rep_txt
+    assert "exp_f_adaptive_precision.json" in rep_txt
+    assert "TAMPERED_UNREGISTERED_SENTINEL_12345" not in rep_txt
+    assert "## Experiment F —" not in rep_txt
+    assert "## Experiment C —" not in rep_txt
+    # Valid registered experiments (e.g. A, E, F2) MUST be present!
+    assert "## Experiment E —" in rep_txt
+    assert "## Experiment F2 —" in rep_txt
+
+    fig_names = {p.name for p in generated}
+    assert "fig9_profiling_ab.png" in fig_names
+    assert "fig15_region_workload_scaling.png" in fig_names
+    # No Experiment F or orphan Experiment C figures generated!
+    assert "fig6_region_batching.png" not in fig_names
+    assert not any(n.startswith(("fig10_", "fig11_", "fig12_", "fig13_", "fig14_")) for n in fig_names)
+
+    # 3. Diagnostic mode on a corrupted directory MUST NOT overwrite the verified formal report.md!
+    verified_report_bytes = report_path.read_bytes()
+    (suite / "exp_e_profiling.json").write_bytes((suite / "exp_e_profiling.json").read_bytes() + b" ")
+    diag_path, _ = generate_all_reports_and_figures(suite, allow_unverified=True)
+    assert diag_path.name == "report_unverified.md"
+    assert (suite / "figures_unverified").exists()
+    assert report_path.read_bytes() == verified_report_bytes
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_path.read_text(encoding="utf-8")
+
+
+def test_formal_report_rejects_missing_or_empty_manifest(tmp_path: Path) -> None:
+    # Missing manifest -> formal report fails fast!
+    d_miss = tmp_path / "no_manifest"
+    d_miss.mkdir()
+    write_text_canonical(d_miss / "exp_a_batch_scaling.json", '{"experiment": "exp_a_batch_scaling", "records": []}\n')
+    with pytest.raises(ProvenanceIntegrityError):
+        generate_all_reports_and_figures(d_miss)
+    assert not (d_miss / "report.md").exists()
+
+    # Empty experiments -> formal report fails fast!
+    d_empty = tmp_path / "empty_manifest"
+    d_empty.mkdir()
+    write_text_canonical(
+        d_empty / SUITE_MANIFEST_FILENAME,
+        '{"schema_version": "2.0", "updated_utc": "2026-01-01T00:00:00+00:00", "experiments": {}}\n',
+    )
+    with pytest.raises(ProvenanceIntegrityError):
+        generate_all_reports_and_figures(d_empty)
+    assert not (d_empty / "report.md").exists()
+
+
+def test_historical_legacy_warnings_do_not_block_formal_report(tmp_path: Path) -> None:
+    out_dir = tmp_path / "legacy_ok"
+    out_dir.mkdir()
+    write_text_canonical(
+        out_dir / "exp_a_batch_scaling.json",
+        json.dumps(
+            {
+                "experiment": "exp_a_batch_scaling",
+                "dataset_provenance": {"name": "synthetic_gaussian", "seed": 42},
+                "records": [],
+            },
+            indent=2,
+        )
+        + "\n",
+    )
+    migrate_legacy_results(out_dir)
+    audit = validate_suite_manifest(out_dir)
+    assert audit.is_valid is True
+    assert any("migrated legacy provenance" in w for w in audit.warnings)
+
+    report_path, _ = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_leg")
+    assert report_path.exists()
+    txt = report_path.read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" not in txt
+    assert "migrated legacy provenance" in txt
+
+
+def test_diagnostic_report_with_explicit_figures_dir_preserves_formal_figures_and_report(
+    tmp_path: Path,
+) -> None:
+    """Unverified diagnostic mode with explicit --figures-dir must NEVER overwrite formal report.md, PNGs, or SVGs."""
+    out_dir = tmp_path / "suite_results"
+    formal_figs = tmp_path / "formal_figures"
+    cfg_path = tmp_path / "cfg_two_bs.yaml"
+    cfg_path.write_text(
+        f"""
+name: diag_isolation_test
+seed: 42
+device: cpu
+pretrained: false
+allow_tf32: false
+output_dir: {out_dir.as_posix()}
+data_dir: {(tmp_path / "data").as_posix()}
+cache_dir: {(tmp_path / "cache").as_posix()}
+
+batch_scaling:
+  enabled: true
+  models: [mobilenet_v3_large]
+  batch_sizes: [1, 2]
+  precisions: [fp32]
+  warmup_iters: 1
+  timed_iters: 1
+  num_trials: 2
+  include_e2e_transfer: false
+
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+""",
+        encoding="utf-8",
+    )
+    run_benchmark_suite(load_config(cfg_path), only_experiment="exp_a")
+
+    # 1. Generate formal verified report + PNG/SVG figures into explicit formal_figs
+    formal_report, formal_generated = generate_all_reports_and_figures(out_dir, figures_dir=formal_figs)
+    assert formal_report == out_dir / "report.md"
+    assert formal_generated
+    formal_fig_files = sorted(
+        p for p in formal_figs.iterdir() if p.is_file() and p.suffix in {".png", ".svg"}
+    )
+    assert any(p.suffix == ".png" for p in formal_fig_files)
+    assert any(p.suffix == ".svg" for p in formal_fig_files)
+
+    formal_report_sha = sha256_file(formal_report)
+    formal_fig_hashes = {p.name: sha256_file(p) for p in formal_fig_files}
+
+    # 2. Tamper with raw artifact so integrity validation fails
+    exp_a_json = out_dir / "exp_a_batch_scaling.json"
+    tampered = json.loads(exp_a_json.read_text(encoding="utf-8"))
+    tampered["records"][0]["throughput_mean_ips"] = 999999.0
+    write_text_canonical(exp_a_json, json.dumps(tampered, indent=2) + "\n")
+
+    # 3. Invoke CLI diagnostic mode WITH explicit --figures-dir pointing to formal_figs
+    rc = cli_main(
+        [
+            "report",
+            "--input",
+            str(out_dir),
+            "--figures-dir",
+            str(formal_figs),
+            "--allow-unverified",
+        ]
+    )
+    assert rc == 0
+
+    # 4. Formal report.md AND every pre-existing PNG & SVG in formal_figs MUST have identical SHA-256!
+    assert sha256_file(formal_report) == formal_report_sha
+    for name, expected_sha in formal_fig_hashes.items():
+        assert sha256_file(formal_figs / name) == expected_sha, f"Formal figure {name} was overwritten!"
+
+    # 5. Diagnostic report & figures MUST be isolated cleanly
+    diag_report = out_dir / "report_unverified.md"
+    diag_figs_dir = formal_figs / "figures_unverified"
+    assert diag_report.exists()
+    assert diag_figs_dir.exists()
+    diag_txt = diag_report.read_text(encoding="utf-8")
+    assert "UNVERIFIED DIAGNOSTIC REPORT" in diag_txt
+    assert "figures_unverified" in diag_txt
+
+    diag_fig_files = sorted(
+        p for p in diag_figs_dir.iterdir() if p.is_file() and p.suffix in {".png", ".svg"}
+    )
+    assert any(p.suffix == ".png" for p in diag_fig_files)
+    assert any(p.suffix == ".svg" for p in diag_fig_files)
+
+    # Also verify Python API return paths are strictly inside isolated diagnostic directory
+    ret_report, ret_figs = generate_all_reports_and_figures(
+        out_dir, figures_dir=formal_figs, allow_unverified=True
+    )
+    assert ret_report == diag_report
+    assert ret_figs
+    assert all(p.parent == diag_figs_dir for p in ret_figs)
+    for name, expected_sha in formal_fig_hashes.items():
+        assert sha256_file(formal_figs / name) == expected_sha

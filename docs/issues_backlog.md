@@ -43,6 +43,13 @@ This log tracks real engineering issues, compatibility limits, measured performa
 
 ---
 
+### Issue #5b — Cross-Platform CRLF vs. LF Artifact Checksum Drift (P0 Resolved)
+- **Status**: Resolved (`fix/cross-platform-artifact-integrity`)
+- **Observed Behavior**: Windows runs serialized JSON/CSV artifacts with CRLF (`\r\n`) and hashed CRLF bytes, while Git (`core.autocrlf=true` with no `.gitattributes`) committed LF (`\n`) blobs. On Linux checkouts, `0/20` registered artifacts under `results/full_gpu/` matched recorded SHA-256 digests (`20/20` matched after restoring CRLF bytes).
+- **Resolution**: Added stdlib-only canonical UTF-8/LF serialization (`src/vision_bench/io_utils.py`), repository `.gitattributes` enforcing `text eol=lf` for all text/result files and `binary` for binary assets, strict size/SHA-256/per-run-copy validation in `provenance.py`, report-time fail-fast integrity enforcement (`ProvenanceIntegrityError`), safe idempotent LF migration of all 20 active artifacts (0 scientific values changed), and cross-platform Linux + Windows CI verification on raw GitHub checkouts (`tests/test_cross_platform_integrity.py`).
+
+---
+
 ### Issue #6 — Windows Triton 3.9 `UnicodeDecodeError` in `triton/knobs.py` Under Non-UTF8 Locale Paths
 - **Status**: Mitigated
 - **Resolution**: `PyTorchCompileBackend.prepare()` sets ASCII-safe `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` defaults inside workspace `cache/`, and runs document `PYTHONUTF8=1`.

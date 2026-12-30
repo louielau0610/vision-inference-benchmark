@@ -68,17 +68,41 @@
       "role": "raw_json",
       "relative_path": "exp_a_batch_scaling.json",
       "run_relative_path": null,
-      "size_bytes": 134353,
-      "sha256": "db8440044d440bb005953dca0c6d22f6331f8eb02089c35e862bbf23fd0e3d86"
+      "size_bytes": 130392,
+      "sha256": "6d636f16fd4ca9678511b353c9918f9deaf1181a73593f8c1d78d763b7688af6"
     },
     {
       "role": "summary_csv",
       "relative_path": "exp_a_batch_scaling.csv",
       "run_relative_path": null,
-      "size_bytes": 27101,
-      "sha256": "7a9ad06323777c197565d1c650963a3de165f25dd3e05b6139f1b7e9120054d0"
+      "size_bytes": 27028,
+      "sha256": "b293cb72012ed8363f6570f7e7661c929203e28ebb8b5b25c3963d3262fa24e4"
     }
   ],
   "error_message": null,
-  "notes": "Migrated from pre-provenance v1 result artifact. Unverified metadata (git_commit, per-run timestamp when overwritten) is explicitly labeled 'legacy_unknown'."
+  "notes": "Migrated from pre-provenance v1 result artifact. Unverified metadata (git_commit, per-run timestamp when overwritten) is explicitly labeled 'legacy_unknown'.",
+  "canonical_lf_migration": {
+    "migrated_utc": "2026-12-30T02:27:09.596378+00:00",
+    "reason": "Normalized historical Windows CRLF bytes to canonical LF without modifying data content.",
+    "artifacts": [
+      {
+        "experiment": "exp_a_batch_scaling",
+        "run_id": "legacy_exp_a_batch_scaling",
+        "relative_path": "exp_a_batch_scaling.json",
+        "pre_migration_size_bytes": 134353,
+        "pre_migration_sha256": "db8440044d440bb005953dca0c6d22f6331f8eb02089c35e862bbf23fd0e3d86",
+        "canonical_lf_size_bytes": 130392,
+        "canonical_lf_sha256": "6d636f16fd4ca9678511b353c9918f9deaf1181a73593f8c1d78d763b7688af6"
+      },
+      {
+        "experiment": "exp_a_batch_scaling",
+        "run_id": "legacy_exp_a_batch_scaling",
+        "relative_path": "exp_a_batch_scaling.csv",
+        "pre_migration_size_bytes": 27101,
+        "pre_migration_sha256": "7a9ad06323777c197565d1c650963a3de165f25dd3e05b6139f1b7e9120054d0",
+        "canonical_lf_size_bytes": 27028,
+        "canonical_lf_sha256": "b293cb72012ed8363f6570f7e7661c929203e28ebb8b5b25c3963d3262fa24e4"
+      }
+    ]
+  }
 }

@@ -96,31 +96,73 @@
       "role": "environment",
       "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
       "run_relative_path": "environment.json",
-      "size_bytes": 1413,
-      "sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8"
+      "size_bytes": 1367,
+      "sha256": "7382125e3ac87d21473dda1be9d7691d2b3ba87e0d2a4deb3a53358c2178c776"
     },
     {
       "role": "config_resolved",
       "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
       "run_relative_path": "config_resolved.json",
-      "size_bytes": 570,
-      "sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b"
+      "size_bytes": 541,
+      "sha256": "b81d4840e956b7c56dcc236f243bc23ab19902e988590622d66437ffe60d77dd"
     },
     {
       "role": "raw_json",
       "relative_path": "exp_f2_region_workload.json",
       "run_relative_path": "exp_f2_region_workload.json",
-      "size_bytes": 18031,
-      "sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32"
+      "size_bytes": 17524,
+      "sha256": "a6c76135d3b57b4a3cb6cd3fc73727be97b2568ca68a6914ed7345748de21395"
     },
     {
       "role": "summary_csv",
       "relative_path": "exp_f2_region_workload.csv",
       "run_relative_path": "exp_f2_region_workload.csv",
-      "size_bytes": 4692,
-      "sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315"
+      "size_bytes": 4684,
+      "sha256": "6d3f732699511e564e758a9c69f4f21db800bf1b0b1a9b03199e948d583cf1b4"
     }
   ],
   "error_message": null,
-  "notes": ""
+  "notes": "",
+  "canonical_lf_migration": {
+    "migrated_utc": "2026-12-30T02:27:09.596378+00:00",
+    "reason": "Normalized historical Windows CRLF bytes to canonical LF without modifying data content.",
+    "artifacts": [
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/environment.json",
+        "pre_migration_size_bytes": 1413,
+        "pre_migration_sha256": "be213705e003896d3880e0add2028ac53c46416f6a46f36a95b3133b25c2e8a8",
+        "canonical_lf_size_bytes": 1367,
+        "canonical_lf_sha256": "7382125e3ac87d21473dda1be9d7691d2b3ba87e0d2a4deb3a53358c2178c776"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "runs/20261229T151941Z_f2regionwo_3df09b/config_resolved.json",
+        "pre_migration_size_bytes": 570,
+        "pre_migration_sha256": "f2a7a4bf7707fd10815314f6d963d4ac01f43a66fc620a82d41bebc18a2e170b",
+        "canonical_lf_size_bytes": 541,
+        "canonical_lf_sha256": "b81d4840e956b7c56dcc236f243bc23ab19902e988590622d66437ffe60d77dd"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "exp_f2_region_workload.json",
+        "pre_migration_size_bytes": 18031,
+        "pre_migration_sha256": "e5bb91dcb9daf64918d573cd2b39cdeb5fa16f7f149187ec0e721a170c641c32",
+        "canonical_lf_size_bytes": 17524,
+        "canonical_lf_sha256": "a6c76135d3b57b4a3cb6cd3fc73727be97b2568ca68a6914ed7345748de21395"
+      },
+      {
+        "experiment": "exp_f2_region_workload",
+        "run_id": "20261229T151941Z_f2regionwo_3df09b",
+        "relative_path": "exp_f2_region_workload.csv",
+        "pre_migration_size_bytes": 4692,
+        "pre_migration_sha256": "c735c75ef63af658b3dfa2016faf7a6bd552008ded7a471dec2dad8ae23e8315",
+        "canonical_lf_size_bytes": 4684,
+        "canonical_lf_sha256": "6d3f732699511e564e758a9c69f4f21db800bf1b0b1a9b03199e948d583cf1b4"
+      }
+    ]
+  }
 }

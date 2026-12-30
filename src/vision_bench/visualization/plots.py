@@ -10,8 +10,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from vision_bench.io_utils import write_text_canonical
 from vision_bench.logging_utils import get_logger
 from vision_bench.provenance import (
+    ProvenanceIntegrityError,
     ProvenanceValidationReport,
     load_suite_manifest,
     validate_suite_manifest,
@@ -817,14 +819,32 @@ def _write_markdown_report(
     provenance_audit: ProvenanceValidationReport | None = None,
     exp_f: dict[str, Any] | None = None,
     exp_f2: dict[str, Any] | None = None,
+    unverified_diagnostic: bool = False,
+    figures_dir: Path | None = None,
 ) -> Path:
     """Generate a traceable Markdown summary report from raw JSON results."""
     lines = ["# Vision Inference Benchmark — Automated Experimental Report", ""]
 
+    if unverified_diagnostic:
+        diag_note = [
+            "> [!CAUTION]",
+            "> **UNVERIFIED DIAGNOSTIC REPORT — ARTIFACT INTEGRITY CHECKS FAILED.**",
+            "> Generated via explicit `--allow-unverified` override. Results below have NOT passed",
+            "> SHA-256 / manifest provenance verification and must NOT be cited as verified benchmark outputs.",
+        ]
+        if figures_dir is not None:
+            diag_note.append(
+                f"> Diagnostic figures were isolated in `{figures_dir.as_posix()}` to avoid overwriting formal figures."
+            )
+        diag_note.append("")
+        lines.extend(diag_note)
+
     if provenance_audit is not None:
         lines.extend(["## Provenance & Reproducibility Audit", ""])
         lines.append(
-            f"- **Suite Manifest Present**: {provenance_audit.has_suite_manifest} | **Integrity Valid**: {provenance_audit.is_valid}"
+            f"- **Suite Manifest Present**: {provenance_audit.has_suite_manifest} | "
+            f"**Integrity Valid**: {provenance_audit.is_valid} | "
+            f"**Artifacts Verified**: {provenance_audit.artifacts_verified}/{provenance_audit.artifacts_checked}"
         )
         if provenance_audit.experiment_summaries:
             lines.append("")
@@ -1058,57 +1078,115 @@ def _write_markdown_report(
             lines.append(f"- `{fig_p.name}` (vector sibling: `{fig_p.with_suffix('.svg').name}`)")
         lines.append("")
 
-    report_path = input_dir / "report.md"
-    report_path.write_text("\n".join(lines), encoding="utf-8")
+    report_filename = "report_unverified.md" if unverified_diagnostic else "report.md"
+    report_path = input_dir / report_filename
+    write_text_canonical(report_path, "\n".join(lines) + "\n")
     return report_path
 
 
 def generate_all_reports_and_figures(
     input_dir: str | Path,
     figures_dir: str | Path | None = None,
+    allow_unverified: bool = False,
 ) -> tuple[Path, list[Path]]:
-    """Read raw experiment JSONs from input_dir and generate figures + Markdown report."""
+    """Read verified experiment JSONs from input_dir and generate figures + Markdown report.
+
+    Formal Report Contract (`allow_unverified=False`, default):
+    - Requires a valid suite_manifest.json with at least one completed, integrity-verified
+      active experiment (`provenance_audit.is_valid == True`).
+    - Reads ONLY active, completed `primary_artifact` files explicitly registered in
+      suite_manifest.json — NEVER falls back to unregistered directory files or rglob scans.
+    - Historical warnings (e.g. migrated_legacy, git_dirty) are surfaced without blocking.
+
+    Diagnostic Mode (`allow_unverified=True`):
+    - When integrity validation fails (or manifest is missing/corrupted), writes to
+      `report_unverified.md` and an isolated `figures_unverified/` subdirectory — even
+      when `figures_dir` is explicitly supplied — so previously verified formal reports,
+      SVGs, and PNGs can never be overwritten.
+    """
     in_path = Path(input_dir)
     if not in_path.exists():
         raise FileNotFoundError(f"Results directory not found: {in_path}")
 
-    # Validate suite manifest provenance and resolve active artifact paths via manifest when present
+    # Strictly read-only provenance & artifact integrity audit
     provenance_audit = validate_suite_manifest(in_path)
-    manifest_exps: dict[str, Any] = (
-        load_suite_manifest(in_path).get("experiments", {})
-        if provenance_audit.has_suite_manifest
-        else {}
+    is_verified = (
+        provenance_audit.has_suite_manifest
+        and provenance_audit.is_valid
+        and len(provenance_audit.experiments_audited) > 0
     )
 
-    def _find_experiment(exp_key: str, fname: str) -> Path | None:
+    if not is_verified and not allow_unverified:
+        raise ProvenanceIntegrityError(provenance_audit)
+
+    manifest_exps: dict[str, Any] = {}
+    if provenance_audit.has_suite_manifest:
+        try:
+            manifest_exps = load_suite_manifest(in_path).get("experiments", {})
+        except Exception:
+            manifest_exps = {}
+
+    unverified_mode = not is_verified
+
+    def _find_verified_experiment(exp_key: str, fname: str) -> Path | None:
+        if not unverified_mode:
+            # Formal mode: STRICTLY manifest-registered, completed active primary_artifact ONLY!
+            entry = manifest_exps.get(exp_key)
+            if (
+                isinstance(entry, dict)
+                and entry.get("status") == "completed"
+                and isinstance(entry.get("primary_artifact"), str)
+            ):
+                cand = in_path / entry["primary_artifact"]
+                return cand if cand.exists() else None
+            return None
+
+        # Explicit --allow-unverified diagnostic mode only:
         entry = manifest_exps.get(exp_key)
-        if isinstance(entry, dict) and entry.get("primary_artifact"):
-            cand = in_path / str(entry["primary_artifact"])
+        if isinstance(entry, dict) and isinstance(entry.get("primary_artifact"), str):
+            cand = in_path / entry["primary_artifact"]
             if cand.exists():
                 return cand
         direct = in_path / fname
         if direct.exists():
             return direct
-        matches = sorted(in_path.rglob(fname), key=lambda p: p.stat().st_mtime, reverse=True)
-        return matches[0] if matches else None
+        return None
 
-    def _find_file(fname: str) -> Path | None:
-        direct = in_path / fname
-        if direct.exists():
-            return direct
-        matches = sorted(in_path.rglob(fname), key=lambda p: p.stat().st_mtime, reverse=True)
-        return matches[0] if matches else None
+    def _find_env_file() -> Path | None:
+        # Prefer active run's environment.json when verified, else top-level environment.json
+        for entry in manifest_exps.values():
+            if not isinstance(entry, dict):
+                continue
+            for art in entry.get("artifacts", []):
+                if isinstance(art, dict) and art.get("role") == "environment":
+                    cand = in_path / str(art.get("relative_path", ""))
+                    if cand.exists():
+                        return cand
+        direct = in_path / "environment.json"
+        return direct if direct.exists() else None
 
-    env = _load_json_if_exists(p) if (p := _find_file("environment.json")) else None
-    exp_a = _load_json_if_exists(p) if (p := _find_experiment("exp_a_batch_scaling", "exp_a_batch_scaling.json")) else None
-    exp_b = _load_json_if_exists(p) if (p := _find_experiment("exp_b_precision_reliability", "exp_b_precision_reliability.json")) else None
-    exp_c = _load_json_if_exists(p) if (p := _find_experiment("exp_c_region_batching", "exp_c_region_batching.json")) else None
-    exp_d = _load_json_if_exists(p) if (p := _find_experiment("exp_d_backend_comparison", "exp_d_backend_comparison.json")) else None
-    exp_e = _load_json_if_exists(p) if (p := _find_experiment("exp_e_profiling", "exp_e_profiling.json")) else None
-    exp_f = _load_json_if_exists(p) if (p := _find_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
-    exp_f2 = _load_json_if_exists(p) if (p := _find_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
+    env = _load_json_if_exists(p) if (p := _find_env_file()) else None
+    exp_a = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_a_batch_scaling", "exp_a_batch_scaling.json")) else None
+    exp_b = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_b_precision_reliability", "exp_b_precision_reliability.json")) else None
+    exp_c = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_c_region_batching", "exp_c_region_batching.json")) else None
+    exp_d = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_d_backend_comparison", "exp_d_backend_comparison.json")) else None
+    exp_e = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_e_profiling", "exp_e_profiling.json")) else None
+    exp_f = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f_adaptive_precision", "exp_f_adaptive_precision.json")) else None
+    exp_f2 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
 
-    out_figs = Path(figures_dir) if figures_dir is not None else (in_path / "figures")
+    if unverified_mode:
+        if figures_dir is not None:
+            req_figs = Path(figures_dir)
+            out_figs = req_figs / "figures_unverified"
+            logger.warning(
+                "Unverified diagnostic mode: isolating figures in %s instead of %s to protect formal figures.",
+                out_figs,
+                req_figs,
+            )
+        else:
+            out_figs = in_path / "figures_unverified"
+    else:
+        out_figs = Path(figures_dir) if figures_dir is not None else (in_path / "figures")
     out_figs.mkdir(parents=True, exist_ok=True)
 
     generated: list[Path] = []
@@ -1149,6 +1227,8 @@ def generate_all_reports_and_figures(
         provenance_audit=provenance_audit,
         exp_f=exp_f,
         exp_f2=exp_f2,
+        unverified_diagnostic=unverified_mode,
+        figures_dir=out_figs,
     )
     logger.info("Generated %d figure files and report at %s", len(generated), report_path)
     return report_path, generated

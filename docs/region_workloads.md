@@ -33,7 +33,7 @@ In particular, generic ResNet-50 region-batching speedups from Experiment C (`3.
 
 ## 3. Experiment F2 Measured Results (RTX 4060 Laptop GPU, 50 COCO 2017 Scenes)
 
-**Configuration**: `configs/region_workload.yaml` · `ViT-B/16` (`ViT_B_16_Weights.IMAGENET1K_V1`, 86.57M params) · `allow_tf32=False` · `50` real COCO 2017 val images (`505` ground-truth boxes; min `4`, max `16`, mean `10.1` boxes/image) · `K=5` randomized interleaved trials per configuration after warmup.
+**Configuration**: `configs/region_workload.yaml` · `ViT-B/16` (`ViT_B_16_Weights.IMAGENET1K_V1`, 86.57M params) · `allow_tf32=False` · `50` real COCO 2017 val images (`505` ground-truth boxes; min `4`, max `16`, mean `10.1` boxes/image; exact historical sample list preserved at `configs/manifests/coco_val2017_f2_historical_50images.json`, v1 fingerprint `b6c0fc46eada2944`; new runs default to cache-independent protocol `coco_val2017_deterministic_v2`) · `K=5` randomized interleaved trials per configuration after warmup.
 
 | Config | Mode | Crop Batch | Precision | Total Latency (ms) | Full-Img Encode (ms) | Focal-Crop Encode (ms) | Pool & Fusion (ms) | Fallback (ms) | Throughput (reg/s) | Speedup vs. Seq | Peak VRAM (MiB) | Mean Feature Cosine | Max L2 Drift |
 |---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|

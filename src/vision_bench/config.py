@@ -134,6 +134,7 @@ class RegionWorkloadConfig:
     warmup_trials: int = 2
     num_trials: int = 5
     adaptive_cosine_threshold: float = 0.70
+    sample_manifest_path: str | None = None
 
 
 @dataclass
