@@ -1,4 +1,4 @@
-"""Multi-region image workloads backed by COCO 2017 val subset, Imagenette, or synthetic data."""
+"""Multi-region image workloads backed by cache-independent COCO 2017 val sampling, Imagenette, or synthetic data."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import random
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -15,11 +16,14 @@ from vision_bench.batching.types import ImageRegions, RegionBox
 from vision_bench.datasets.imagenette import ensure_imagenette
 from vision_bench.io_utils import write_json_canonical
 from vision_bench.logging_utils import get_logger
+from vision_bench.provenance import fingerprint_strings
 
 logger = get_logger("datasets.regions")
 
 COCO_ANN_URL = "http://images.cocodataset.org/annotations/annotations_trainval2017.zip"
 COCO_VAL_IMAGE_BASE = "http://images.cocodataset.org/val2017"
+COCO_DATASET_VERSION = "coco_val2017"
+COCO_SAMPLING_PROTOCOL_VERSION = "coco_val2017_deterministic_v2"
 
 
 def _sample_deterministic_boxes(
@@ -102,105 +106,259 @@ def build_imagenette_region_workload(
     return workload
 
 
-def ensure_coco_val_subset(
-    data_dir: str | Path,
-    max_images: int = 32,
-    min_boxes_per_image: int = 8,
+def compute_coco_selection_fingerprint(
+    entries: list[dict[str, Any]],
+    *,
+    protocol_version: str = COCO_SAMPLING_PROTOCOL_VERSION,
+    dataset_version: str = COCO_DATASET_VERSION,
     seed: int = 42,
-    download: bool = True,
-) -> Path:
-    """Download COCO 2017 val annotations and cache a compact real subset of multi-object images."""
+    min_boxes_per_image: int = 4,
+    max_boxes_per_image: int | None = None,
+    min_box_side: float = 16.0,
+) -> str:
+    """Compute a deterministic v2 fingerprint over protocol, ordered image IDs, and selected box coordinates."""
+    tokens: list[str] = [
+        f"protocol={protocol_version}",
+        f"dataset={dataset_version}",
+        f"seed={seed}",
+        f"min_boxes={min_boxes_per_image}",
+        f"max_boxes={max_boxes_per_image}",
+        f"min_side={min_box_side:.2f}",
+    ]
+    for entry in entries:
+        img_id = str(entry["image_id"])
+        boxes = entry.get("boxes_xyxy", [])
+        box_strs = [
+            f"{float(b[0]):.2f},{float(b[1]):.2f},{float(b[2]):.2f},{float(b[3]):.2f}"
+            for b in boxes
+        ]
+        tokens.append(f"coco_{img_id}[{len(box_strs)}]:{';'.join(box_strs)}")
+    return fingerprint_strings(tokens)
+
+
+def ensure_coco_val_annotations(data_dir: str | Path, *, download: bool = True) -> Path:
+    """Ensure COCO 2017 val instances JSON exists in the decoupled local raw cache."""
     subset_dir = Path(data_dir) / "coco_val2017_subset"
-    manifest_path = subset_dir / "manifest.json"
-    existing_images: list[dict[str, object]] = []
-    if manifest_path.exists():
-        existing_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        existing_images = list(existing_data.get("images", []))
-        img_dir_check = subset_dir / "images"
-        all_present = all(
-            (img_dir_check / str(entry["file_name"])).exists() for entry in existing_images
-        )
-        if len(existing_images) >= max_images and all_present:
-            return subset_dir
-        if not download:
-            if existing_images and all_present:
-                return subset_dir
-            raise FileNotFoundError(
-                f"COCO subset at {subset_dir} has {len(existing_images)} images (< {max_images}) "
-                "and download=False."
-            )
+    ann_json = subset_dir / "instances_val2017.json"
+    if ann_json.exists():
+        return ann_json
 
     if not download:
         raise FileNotFoundError(
-            f"COCO subset not found at {subset_dir}. Run `vision-bench data --dataset coco_regions`."
+            f"COCO annotations not found at {ann_json}. Run `vision-bench data --dataset coco_regions`."
         )
 
     subset_dir.mkdir(parents=True, exist_ok=True)
-    img_dir = subset_dir / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
-
     ann_zip = Path(data_dir) / "annotations_trainval2017.zip"
-    ann_json = subset_dir / "instances_val2017.json"
+    if not ann_zip.exists():
+        logger.info("Downloading COCO 2017 annotations zip from %s ...", COCO_ANN_URL)
+        tmp = ann_zip.with_suffix(".zip.part")
+        urllib.request.urlretrieve(COCO_ANN_URL, tmp)
+        tmp.replace(ann_zip)
+    with zipfile.ZipFile(ann_zip, "r") as zf, zf.open("annotations/instances_val2017.json") as src:
+        ann_json.write_bytes(src.read())
+    return ann_json
 
-    if not ann_json.exists():
-        if not ann_zip.exists():
-            logger.info("Downloading COCO 2017 annotations zip from %s ...", COCO_ANN_URL)
-            tmp = ann_zip.with_suffix(".zip.part")
-            urllib.request.urlretrieve(COCO_ANN_URL, tmp)
-            tmp.replace(ann_zip)
-        with zipfile.ZipFile(ann_zip, "r") as zf, zf.open("annotations/instances_val2017.json") as src:
-            ann_json.write_bytes(src.read())
 
-    data = json.loads(ann_json.read_text(encoding="utf-8"))
-    images_by_id = {img["id"]: img for img in data["images"]}
-    boxes_by_image: dict[int, list[list[float]]] = {}
-    for ann in data["annotations"]:
+def select_coco_val_samples(
+    ann_json_path: str | Path,
+    *,
+    num_images: int,
+    min_boxes_per_image: int = 4,
+    max_boxes_per_image: int | None = None,
+    min_box_side: float = 16.0,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Deterministically select COCO val2017 images & GT boxes strictly from annotations + protocol.
+
+    Completely independent of raw image cache contents or any prior experiment runs.
+    """
+    ann_path = Path(ann_json_path)
+    data = json.loads(ann_path.read_text(encoding="utf-8"))
+    images_by_id = {int(img["id"]): img for img in data["images"]}
+
+    # Collect valid non-crowd boxes with explicit deterministic box sorting by annotation ID & coords
+    raw_boxes_by_image: dict[int, list[tuple[int, list[float]]]] = {}
+    for idx, ann in enumerate(data["annotations"]):
         if ann.get("iscrowd", 0):
             continue
         x, y, w, h = ann["bbox"]
-        if w >= 16 and h >= 16:
-            boxes_by_image.setdefault(ann["image_id"], []).append([x, y, x + w, y + h])
+        if float(w) >= min_box_side and float(h) >= min_box_side:
+            ann_id = int(ann.get("id", idx))
+            box_xyxy = [float(x), float(y), float(x) + float(w), float(y) + float(h)]
+            raw_boxes_by_image.setdefault(int(ann["image_id"]), []).append((ann_id, box_xyxy))
 
-    eligible_ids = [
+    boxes_by_image: dict[int, list[list[float]]] = {}
+    for img_id, pairs in raw_boxes_by_image.items():
+        if img_id not in images_by_id:
+            continue
+        pairs.sort(key=lambda item: (item[0], item[1][0], item[1][1], item[1][2], item[1][3]))
+        boxes_by_image[img_id] = [b for _, b in pairs]
+
+    eligible_ids = sorted(
         img_id for img_id, boxes in boxes_by_image.items() if len(boxes) >= min_boxes_per_image
-    ]
-    eligible_ids.sort()
+    )
+    if len(eligible_ids) < num_images:
+        raise ValueError(
+            f"Requested {num_images} COCO images with min_boxes_per_image={min_boxes_per_image}, "
+            f"but only {len(eligible_ids)} eligible images exist in {ann_path}."
+        )
+
     rng = random.Random(seed)
     rng.shuffle(eligible_ids)
+    selected_ids = eligible_ids[:num_images]
 
-    # Preserve any previously cached prefix so older experiments remain reproducible.
-    existing_ids = [int(e["image_id"]) for e in existing_images]
-    seen = set(existing_ids)
-    selected_ids = list(existing_ids)
-    for img_id in eligible_ids:
-        if len(selected_ids) >= max_images:
-            break
-        if img_id not in seen:
-            selected_ids.append(img_id)
-            seen.add(img_id)
-    selected_ids = selected_ids[:max_images]
-
-    manifest_entries = []
+    entries: list[dict[str, Any]] = []
     for img_id in selected_ids:
         meta = images_by_id[img_id]
-        fname = meta["file_name"]
-        dst = img_dir / fname
-        if not dst.exists():
-            url = f"{COCO_VAL_IMAGE_BASE}/{fname}"
-            urllib.request.urlretrieve(url, dst)
-        manifest_entries.append(
+        boxes = boxes_by_image[img_id]
+        if max_boxes_per_image is not None:
+            boxes = boxes[:max_boxes_per_image]
+        entries.append(
             {
                 "image_id": str(img_id),
-                "file_name": fname,
-                "width": meta["width"],
-                "height": meta["height"],
-                "boxes_xyxy": boxes_by_image[img_id],
+                "file_name": str(meta["file_name"]),
+                "width": int(meta["width"]),
+                "height": int(meta["height"]),
+                "boxes_xyxy": boxes,
             }
         )
 
-    write_json_canonical(manifest_path, {"seed": seed, "images": manifest_entries})
-    logger.info("Cached COCO val2017 subset (%d images) at %s", len(manifest_entries), subset_dir)
+    fp_v2 = compute_coco_selection_fingerprint(
+        entries,
+        protocol_version=COCO_SAMPLING_PROTOCOL_VERSION,
+        dataset_version=COCO_DATASET_VERSION,
+        seed=seed,
+        min_boxes_per_image=min_boxes_per_image,
+        max_boxes_per_image=max_boxes_per_image,
+        min_box_side=min_box_side,
+    )
+    return {
+        "schema_version": "2.0",
+        "dataset_version": COCO_DATASET_VERSION,
+        "sampling_protocol": COCO_SAMPLING_PROTOCOL_VERSION,
+        "seed": int(seed),
+        "num_images": len(entries),
+        "min_boxes_per_image": int(min_boxes_per_image),
+        "max_boxes_per_image": int(max_boxes_per_image) if max_boxes_per_image is not None else None,
+        "min_box_side": float(min_box_side),
+        "total_regions": sum(len(e["boxes_xyxy"]) for e in entries),
+        "dataset_fingerprint_v2": fp_v2,
+        "images": entries,
+    }
+
+
+def ensure_coco_images_cached(
+    data_dir: str | Path,
+    entries: list[dict[str, Any]],
+    *,
+    download: bool = True,
+) -> Path:
+    """Ensure all image files referenced by a selection exist in the shared raw image pool."""
+    img_dir = Path(data_dir) / "coco_val2017_subset" / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    for entry in entries:
+        fname = str(entry["file_name"])
+        dst = img_dir / fname
+        if dst.exists():
+            continue
+        if not download:
+            raise FileNotFoundError(
+                f"COCO image {dst} missing from local cache and download=False."
+            )
+        url = f"{COCO_VAL_IMAGE_BASE}/{fname}"
+        tmp = dst.with_suffix(dst.suffix + ".part")
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(dst)
+    return img_dir
+
+
+def ensure_coco_val_subset(
+    data_dir: str | Path,
+    max_images: int = 50,
+    min_boxes_per_image: int = 4,
+    max_boxes_per_image: int | None = None,
+    seed: int = 42,
+    download: bool = True,
+) -> Path:
+    """Cache COCO annotations, deterministically select samples, and cache missing image files.
+
+    Never inherits sample prefixes or order from previously cached manifests.
+    """
+    subset_dir = Path(data_dir) / "coco_val2017_subset"
+    ann_json = ensure_coco_val_annotations(data_dir=data_dir, download=download)
+    selection = select_coco_val_samples(
+        ann_json,
+        num_images=max_images,
+        min_boxes_per_image=min_boxes_per_image,
+        max_boxes_per_image=max_boxes_per_image,
+        seed=seed,
+    )
+    ensure_coco_images_cached(data_dir=data_dir, entries=selection["images"], download=download)
+
+    max_tag = str(max_boxes_per_image) if max_boxes_per_image is not None else "all"
+    manifest_file = (
+        subset_dir
+        / "manifests"
+        / f"coco_v2_n{max_images}_min{min_boxes_per_image}_max{max_tag}_s{seed}.json"
+    )
+    write_json_canonical(manifest_file, selection, atomic=True)
+    logger.info(
+        "Prepared COCO val2017 selection (%s: %d images, %d regions, fp=%s) at %s",
+        COCO_SAMPLING_PROTOCOL_VERSION,
+        selection["num_images"],
+        selection["total_regions"],
+        selection["dataset_fingerprint_v2"],
+        subset_dir,
+    )
     return subset_dir
+
+
+def load_coco_selection(
+    data_dir: str | Path,
+    *,
+    num_images: int,
+    min_boxes_per_image: int = 4,
+    max_boxes_per_image: int | None = None,
+    seed: int = 42,
+    download: bool = True,
+    sample_manifest_path: str | Path | None = None,
+) -> tuple[dict[str, Any], Path]:
+    """Resolve deterministic COCO selection (or explicit frozen sample manifest) and cache images."""
+    if sample_manifest_path is not None:
+        mp = Path(sample_manifest_path)
+        selection = json.loads(mp.read_text(encoding="utf-8"))
+        entries = list(selection["images"])[:num_images]
+        if max_boxes_per_image is not None:
+            for e in entries:
+                e["boxes_xyxy"] = list(e["boxes_xyxy"])[:max_boxes_per_image]
+        selection = dict(selection)
+        selection["images"] = entries
+        selection["num_images"] = len(entries)
+        selection["total_regions"] = sum(len(e["boxes_xyxy"]) for e in entries)
+        if "dataset_fingerprint_v2" not in selection:
+            selection["dataset_fingerprint_v2"] = compute_coco_selection_fingerprint(
+                entries,
+                protocol_version=str(selection.get("sampling_protocol", "frozen_manifest")),
+                seed=int(selection.get("seed", seed)),
+                min_boxes_per_image=int(selection.get("min_boxes_per_image", min_boxes_per_image)),
+                max_boxes_per_image=max_boxes_per_image,
+            )
+        img_dir = ensure_coco_images_cached(data_dir=data_dir, entries=entries, download=download)
+        return selection, img_dir
+
+    ann_json = ensure_coco_val_annotations(data_dir=data_dir, download=download)
+    selection = select_coco_val_samples(
+        ann_json,
+        num_images=num_images,
+        min_boxes_per_image=min_boxes_per_image,
+        max_boxes_per_image=max_boxes_per_image,
+        seed=seed,
+    )
+    img_dir = ensure_coco_images_cached(
+        data_dir=data_dir, entries=selection["images"], download=download
+    )
+    return selection, img_dir
 
 
 def build_coco_region_workload(
@@ -209,21 +367,23 @@ def build_coco_region_workload(
     regions_per_image: int,
     seed: int = 42,
     download: bool = True,
+    min_boxes_per_image: int = 8,
 ) -> list[ImageRegions]:
-    """Load COCO 2017 val subset images with ground-truth boxes (padded deterministically if needed)."""
-    subset_dir = ensure_coco_val_subset(
+    """Load COCO 2017 val images via cache-independent selection (padded deterministically if needed)."""
+    selection, img_dir = load_coco_selection(
         data_dir=data_dir,
-        max_images=max(num_images, 16),
+        num_images=num_images,
+        min_boxes_per_image=min_boxes_per_image,
+        max_boxes_per_image=None,
         seed=seed,
         download=download,
     )
-    manifest = json.loads((subset_dir / "manifest.json").read_text(encoding="utf-8"))
-    entries = manifest["images"][:num_images]
+    entries = selection["images"]
     rng = random.Random(seed)
 
     workload: list[ImageRegions] = []
     for entry in entries:
-        img_path = subset_dir / "images" / entry["file_name"]
+        img_path = img_dir / entry["file_name"]
         with Image.open(img_path) as img:
             rgb = img.convert("RGB")
         image_id = f"coco_{entry['image_id']}"
@@ -239,8 +399,6 @@ def build_coco_region_workload(
                     y2=float(b[3]),
                 )
             )
-        # If benchmark asks for more regions than GT annotations in this photo (e.g. 64),
-        # deterministically augment with jittered/sub-region boxes from the same real photo.
         if len(boxes) < regions_per_image:
             extra = _sample_deterministic_boxes(
                 rgb.width, rgb.height, regions_per_image - len(boxes), rng, f"{image_id}_aug"
