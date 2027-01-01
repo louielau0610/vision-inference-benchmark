@@ -1,0 +1,49 @@
+# Pinned CPU-only runtime constraints for reproducible Linux deployments (Python 3.11).
+#
+# Verified compatibility matrix:
+#   - Base image      : python:3.11.11-slim-bookworm
+#   - PyTorch / TV    : 2.14.1+cpu / 0.29.1+cpu (PyTorch CPU wheel index, zero CUDA dependencies)
+#   - ONNX Runtime    : 1.23.2 (CPU package only; never install alongside onnxruntime-gpu)
+#
+# Install command:
+#   pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
+#       -c constraints/cpu.txt ".[onnx]"
+#
+# Update procedure:
+#   1. Bump target versions in constraints/cpu.txt and verify manylinux cp311 wheels exist.
+#   2. Rebuild the CPU image (`make docker-build-cpu`) which runs `pip check` and
+#      `scripts/check_env_consistency.py --variant cpu`.
+#   3. Run `make docker-quickstart` to verify offline synthetic inference, reporting, and provenance.
+
+torch==2.14.1+cpu
+torchvision==0.29.1+cpu
+onnx==1.24.0
+onnxruntime==1.23.2
+numpy==2.4.6
+pandas==3.1.2
+scipy==1.17.1
+matplotlib==3.11.2
+pillow==13.0.0
+PyYAML==6.0.5
+psutil==7.2.2
+protobuf==7.37.1
+packaging==26.4
+flatbuffers==26.12.11
+coloredlogs==15.0.2
+sympy==1.14.0
+mpmath==1.3.0
+networkx==3.6.1
+filelock==4.6.1
+fsspec==2026.9.0
+Jinja2==3.1.6
+MarkupSafe==3.0.3
+typing_extensions==4.16.0
+contourpy==1.3.3
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+pyparsing==3.3.4
+python-dateutil==4.0.0
+tzdata==2026.6
+humanfriendly==10.1
+ml_dtypes==0.7.0
