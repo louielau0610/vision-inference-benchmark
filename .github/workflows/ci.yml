@@ -65,8 +65,18 @@ jobs:
       - name: Lint with Ruff
         run: ruff check src tests scripts
 
-      - name: Check environment diagnostics
-        run: vision-bench doctor
+      - name: Check environment diagnostics (CPU baseline + negative GPU guard)
+        run: |
+          vision-bench doctor
+          set +e
+          vision-bench doctor --require-cuda
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "ERROR: doctor --require-cuda unexpectedly returned 0 on CPU-only runner" >&2
+            exit 1
+          fi
+          echo "Verified doctor --require-cuda fails fast on CPU runner (rc=$rc)"
 
       - name: Audit committed full_gpu, baseline_stability, and baseline_stability_g6 artifacts (read-only)
         run: |
@@ -74,10 +84,100 @@ jobs:
           vision-bench provenance --input results/baseline_stability
           vision-bench provenance --input results/baseline_stability_g6
 
-      - name: Validate GPU suite orchestration script (syntax & dry-run)
+      - name: Validate GPU and Docker orchestration scripts (syntax & dry-run)
         run: |
           bash -n scripts/run_all_gpu.sh
+          bash -n scripts/docker_smoke_test.sh
+          bash -n docker/entrypoint.sh
           bash scripts/run_all_gpu.sh --dry-run --output-dir results/ci_dry_run
 
       - name: Run full unit & CPU integration test suite
         run: pytest -q -m "not gpu"
+
+  docker-cpu-integration:
+    name: Docker CPU Integration (Offline Smoke)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build CPU Docker image with BuildKit cache and build metadata
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: cpu
+          load: true
+          tags: vision-inference-benchmark:ci-cpu
+          cache-from: type=gha,scope=docker-cpu
+          cache-to: type=gha,mode=max,scope=docker-cpu
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            GIT_DIRTY=false
+            GIT_BRANCH=${{ github.ref_name }}
+            IMAGE_TAG=vision-inference-benchmark:ci-cpu
+            BUILD_DATE_UTC=${{ github.event.head_commit.timestamp || 'ci' }}
+
+      - name: Verify CPU-only image invariants and negative CUDA guard (offline)
+        run: |
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" \
+            --entrypoint python \
+            vision-inference-benchmark:ci-cpu \
+            /workspace/scripts/check_env_consistency.py --variant cpu
+
+          set +e
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" \
+            vision-inference-benchmark:ci-cpu \
+            doctor --require-cuda
+          rc_cuda=$?
+          docker run --rm --init --network none --user "$(id -u):$(id -g)" \
+            vision-inference-benchmark:ci-cpu \
+            run --config configs/docker_cpu_smoke.yaml --device cuda --output-dir /tmp/should_fail
+          rc_run=$?
+          set -e
+          if [ "$rc_cuda" -eq 0 ] || [ "$rc_run" -eq 0 ]; then
+            echo "ERROR: Expected non-zero exit code when requesting CUDA in CPU container (rc_cuda=$rc_cuda, rc_run=$rc_run)" >&2
+            exit 1
+          fi
+          echo "Verified negative CUDA guards in CPU container (rc_cuda=$rc_cuda, rc_run=$rc_run)"
+
+      - name: Run full offline CPU quickstart (doctor, synthetic benchmark, report, provenance, permissions)
+        run: |
+          mkdir -p "outputs/ci smoke dir"
+          bash scripts/docker_smoke_test.sh \
+            --mode cpu-quickstart \
+            --skip-build \
+            --image-tag vision-inference-benchmark:ci-cpu \
+            --output-dir "outputs/ci smoke dir"
+
+      - name: Verify read-only historical artifacts inside CPU container
+        run: |
+          bash scripts/docker_smoke_test.sh \
+            --mode verify-historical \
+            --skip-build \
+            --image-tag vision-inference-benchmark:ci-cpu
+
+      - name: Verify host non-root ownership and deletability of generated outputs
+        run: |
+          ls -la "outputs/ci smoke dir"
+          test -w "outputs/ci smoke dir/report.md"
+          test -w "outputs/ci smoke dir/suite_manifest.json"
+          test -w "outputs/ci smoke dir/smoke_verification_summary.json"
+          cp "outputs/ci smoke dir/report.md" "outputs/ci smoke dir/report_copy_check.md"
+          rm -f "outputs/ci smoke dir/report_copy_check.md"
+
+      - name: Upload compact Docker CPU smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-cpu-smoke-artifacts
+          retention-days: 7
+          path: |
+            outputs/ci smoke dir/environment.json
+            outputs/ci smoke dir/report.md
+            outputs/ci smoke dir/suite_manifest.json
+            outputs/ci smoke dir/smoke_verification_summary.json
