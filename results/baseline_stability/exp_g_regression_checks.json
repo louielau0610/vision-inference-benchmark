@@ -1,0 +1,308 @@
+{
+  "primary": {
+    "overall_status": "PASS",
+    "is_gpu_hardware_verification": true,
+    "environment_scope_note": "Executed on real CUDA GPU hardware.",
+    "thresholds": {
+      "fp32_drift_warn_pct": 5.0,
+      "fp32_drift_fail_pct": 10.0,
+      "max_trial_cv_warn_pct": 5.0,
+      "max_trial_cv_fail_pct": 15.0,
+      "max_cross_session_spread_warn_pct": 5.0,
+      "max_cross_session_spread_fail_pct": 12.0,
+      "min_telemetry_coverage_warn": 0.9,
+      "min_telemetry_coverage_fail": 0.7,
+      "max_clock_drop_warn_pct": 10.0,
+      "max_clock_drop_fail_pct": 20.0,
+      "min_trials_per_condition": 10,
+      "max_logit_abs_diff_fail": 0.0001,
+      "min_top1_agreement_fail": 1.0
+    },
+    "counts": {
+      "PASS": 8,
+      "WARN": 0,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0
+    },
+    "checks": [
+      {
+        "check_name": "sample_size_sufficiency",
+        "status": "PASS",
+        "metric": "min_trials_per_condition",
+        "observed_value": 30,
+        "reference_value": 10,
+        "configured_threshold": {
+          "min_trials": 10
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "All conditions have >= 30 valid trials (threshold 10).",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "execution_configuration_consistency",
+        "status": "PASS",
+        "metric": "mismatched_invariant_fields",
+        "observed_value": 0,
+        "reference_value": 0,
+        "configured_threshold": {
+          "max_mismatches": 0
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "All compared conditions share identical model, weights, input subset, batching, and TF32 settings.",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "numerical_parity",
+        "status": "PASS",
+        "metric": "max_abs_logit_diff_and_top1_agreement",
+        "observed_value": {
+          "max_abs_logit_diff": 0.0,
+          "min_top1_agreement": 1.0
+        },
+        "reference_value": {
+          "max_abs_logit_diff": 0.0,
+          "min_top1_agreement": 1.0
+        },
+        "configured_threshold": {
+          "max_logit_abs_diff_fail": 0.0001,
+          "min_top1_agreement_fail": 1.0
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "All 7 FP32 condition(s) matched reference (max_abs_diff=0.00e+00, min_top1_agree=1.0000).",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "fp32_baseline_drift",
+        "status": "PASS",
+        "metric": "max_abs_relative_latency_drift_pct",
+        "observed_value": 1.116,
+        "reference_value": 0.0,
+        "configured_threshold": {
+          "warn_pct": 5.0,
+          "fail_pct": 10.0
+        },
+        "statistically_significant": false,
+        "practically_significant": false,
+        "evidence": "Worst drift vs G0_standalone_fp32: G3_residency_cast_copy (1.12%, stat_sig=False). All pairs: G1_amp_bf16_context:+0.34%(sig=False), G1_amp_fp16_context:+0.93%(sig=False), G2_cast_bf16_context:+0.06%(sig=False), G2_cast_fp16_context:+0.62%(sig=False), G3_residency_cast_copy:+1.12%(sig=False), G3_residency_inert_tensor:-0.23%(sig=False).",
+        "suggested_diagnostic_action": "None required (note: small statistically significant differences below practical tolerance are acceptable)."
+      },
+      {
+        "check_name": "trial_variance",
+        "status": "PASS",
+        "metric": "max_condition_cv_pct",
+        "observed_value": 3.612,
+        "reference_value": 0.0,
+        "configured_threshold": {
+          "warn_pct": 5.0,
+          "fail_pct": 15.0
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "Highest within-condition CV is 3.61% on 'G2_cast_fp16_context'.",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "cross_session_stability",
+        "status": "PASS",
+        "metric": "max_cross_session_spread_pct",
+        "observed_value": 2.651,
+        "reference_value": 0.0,
+        "configured_threshold": {
+          "warn_pct": 5.0,
+          "fail_pct": 12.0
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "Max cross-session mean spread across 3 sessions is 2.65% (G1_amp_bf16_context).",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "telemetry_coverage",
+        "status": "PASS",
+        "metric": "trial_telemetry_coverage_ratio",
+        "observed_value": 1.0,
+        "reference_value": 1.0,
+        "configured_threshold": {
+          "warn_min": 0.9,
+          "fail_min": 0.7
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "100.0% of timed trials had >= 1 in-window telemetry sample.",
+        "suggested_diagnostic_action": "None required."
+      },
+      {
+        "check_name": "clock_stability",
+        "status": "PASS",
+        "metric": "max_sm_clock_drop_pct",
+        "observed_value": 9.689,
+        "reference_value": 1830.9,
+        "configured_threshold": {
+          "warn_drop_pct": 10.0,
+          "fail_drop_pct": 20.0
+        },
+        "statistically_significant": null,
+        "practically_significant": false,
+        "evidence": "SM clock range [1654, 2218] MHz vs. reference 1831 MHz (max drop 9.7%).",
+        "suggested_diagnostic_action": "None required."
+      }
+    ]
+  },
+  "controls": {
+    "resnet50": {
+      "overall_status": "WARN",
+      "is_gpu_hardware_verification": true,
+      "environment_scope_note": "Executed on real CUDA GPU hardware.",
+      "thresholds": {
+        "fp32_drift_warn_pct": 5.0,
+        "fp32_drift_fail_pct": 10.0,
+        "max_trial_cv_warn_pct": 5.0,
+        "max_trial_cv_fail_pct": 15.0,
+        "max_cross_session_spread_warn_pct": 5.0,
+        "max_cross_session_spread_fail_pct": 12.0,
+        "min_telemetry_coverage_warn": 0.9,
+        "min_telemetry_coverage_fail": 0.7,
+        "max_clock_drop_warn_pct": 10.0,
+        "max_clock_drop_fail_pct": 20.0,
+        "min_trials_per_condition": 10,
+        "max_logit_abs_diff_fail": 0.0001,
+        "min_top1_agreement_fail": 1.0
+      },
+      "counts": {
+        "PASS": 7,
+        "WARN": 1,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "checks": [
+        {
+          "check_name": "sample_size_sufficiency",
+          "status": "PASS",
+          "metric": "min_trials_per_condition",
+          "observed_value": 30,
+          "reference_value": 10,
+          "configured_threshold": {
+            "min_trials": 10
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "All conditions have >= 30 valid trials (threshold 10).",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "execution_configuration_consistency",
+          "status": "PASS",
+          "metric": "mismatched_invariant_fields",
+          "observed_value": 0,
+          "reference_value": 0,
+          "configured_threshold": {
+            "max_mismatches": 0
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "All compared conditions share identical model, weights, input subset, batching, and TF32 settings.",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "numerical_parity",
+          "status": "PASS",
+          "metric": "max_abs_logit_diff_and_top1_agreement",
+          "observed_value": {
+            "max_abs_logit_diff": 0.0,
+            "min_top1_agreement": 1.0
+          },
+          "reference_value": {
+            "max_abs_logit_diff": 0.0,
+            "min_top1_agreement": 1.0
+          },
+          "configured_threshold": {
+            "max_logit_abs_diff_fail": 0.0001,
+            "min_top1_agreement_fail": 1.0
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "All 5 FP32 condition(s) matched reference (max_abs_diff=0.00e+00, min_top1_agree=1.0000).",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "fp32_baseline_drift",
+          "status": "PASS",
+          "metric": "max_abs_relative_latency_drift_pct",
+          "observed_value": 1.264,
+          "reference_value": 0.0,
+          "configured_threshold": {
+            "warn_pct": 5.0,
+            "fail_pct": 10.0
+          },
+          "statistically_significant": false,
+          "practically_significant": false,
+          "evidence": "Worst drift vs G0_standalone_fp32: G1_amp_fp16_context (1.26%, stat_sig=False). All pairs: G1_amp_bf16_context:-0.33%(sig=False), G1_amp_fp16_context:-1.26%(sig=False), G2_cast_bf16_context:-0.48%(sig=False), G2_cast_fp16_context:-0.11%(sig=False).",
+          "suggested_diagnostic_action": "None required (note: small statistically significant differences below practical tolerance are acceptable)."
+        },
+        {
+          "check_name": "trial_variance",
+          "status": "PASS",
+          "metric": "max_condition_cv_pct",
+          "observed_value": 4.87,
+          "reference_value": 0.0,
+          "configured_threshold": {
+            "warn_pct": 5.0,
+            "fail_pct": 15.0
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "Highest within-condition CV is 4.87% on 'G2_cast_fp16_context'.",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "cross_session_stability",
+          "status": "PASS",
+          "metric": "max_cross_session_spread_pct",
+          "observed_value": 4.555,
+          "reference_value": 0.0,
+          "configured_threshold": {
+            "warn_pct": 5.0,
+            "fail_pct": 12.0
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "Max cross-session mean spread across 3 sessions is 4.56% (G2_cast_bf16_context).",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "telemetry_coverage",
+          "status": "PASS",
+          "metric": "trial_telemetry_coverage_ratio",
+          "observed_value": 1.0,
+          "reference_value": 1.0,
+          "configured_threshold": {
+            "warn_min": 0.9,
+            "fail_min": 0.7
+          },
+          "statistically_significant": null,
+          "practically_significant": false,
+          "evidence": "100.0% of timed trials had >= 1 in-window telemetry sample.",
+          "suggested_diagnostic_action": "None required."
+        },
+        {
+          "check_name": "clock_stability",
+          "status": "WARN",
+          "metric": "max_sm_clock_drop_pct",
+          "observed_value": 17.083,
+          "reference_value": 2201.0,
+          "configured_threshold": {
+            "warn_drop_pct": 10.0,
+            "fail_drop_pct": 20.0
+          },
+          "statistically_significant": null,
+          "practically_significant": true,
+          "evidence": "SM clock range [1825, 2640] MHz vs. reference 2201 MHz (max drop 17.1%).",
+          "suggested_diagnostic_action": "Inspect clock_event_reasons (SW power cap / thermal slowdown) and power draw timeline."
+        }
+      ]
+    }
+  }
+}

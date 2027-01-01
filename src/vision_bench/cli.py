@@ -41,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--only",
         default=None,
-        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2"],
+        choices=["exp_a", "exp_b", "exp_c", "exp_d", "exp_e", "exp_f", "exp_f2", "exp_g", "exp_g6"],
         help="Run only a single experiment section from the config.",
     )
     p_run.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
@@ -76,6 +76,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_wl.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
     p_wl.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
 
+    # stability
+    p_stab = sub.add_parser(
+        "stability",
+        help="Run Experiment G: GPU telemetry, FP32 baseline stability, and adaptive re-evaluation.",
+    )
+    p_stab.add_argument("--config", required=True, type=str, help="Path to YAML config file.")
+    p_stab.add_argument("--device", default=None, help="Override config device ('auto', 'cuda', 'cpu').")
+    p_stab.add_argument("--output-dir", default=None, type=str, help="Override config output_dir.")
+    p_stab.add_argument("--data-dir", default=None, type=str, help="Override config data_dir.")
+
     # provenance audit / migrate (stdlib-only — no PyTorch import required!)
     p_prov = sub.add_parser("provenance", help="Audit or migrate suite provenance manifests.")
     p_prov.add_argument("--input", required=True, type=str, help="Results directory to inspect.")
@@ -98,6 +108,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         type=str,
         help="Optional output directory for SVG/PNG figures (defaults to <input>/figures).",
+    )
+    p_rep.add_argument(
+        "--historical-results-dir",
+        default=None,
+        type=str,
+        help=(
+            "Optional verified historical results directory (e.g. results/full_gpu) for "
+            "Experiment G historical Experiment F overlay in Figure 16."
+        ),
     )
     p_rep.add_argument(
         "--allow-unverified",
@@ -172,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nSaved environment snapshot to {out_p}")
         return 0
 
-    if args.command in {"run", "regions", "profile", "adaptive", "workload"}:
+    if args.command in {"run", "regions", "profile", "adaptive", "workload", "stability"}:
         from vision_bench.benchmarks.runner import run_benchmark_suite
         from vision_bench.config import load_config
 
@@ -189,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
             "profile": "exp_e",
             "adaptive": "exp_f",
             "workload": "exp_f2",
+            "stability": "exp_g",
         }
         only_experiment = args.only if args.command == "run" else fixed_only_map[args.command]
         out_dir = run_benchmark_suite(cfg, only_experiment=only_experiment)
@@ -198,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
             "profile": "Profiling benchmark",
             "adaptive": "Adaptive precision benchmark",
             "workload": "Region workload benchmark",
+            "stability": "FP32 baseline stability benchmark",
         }
         print(f"{label_map[args.command]} completed. Results saved in: {out_dir}")
         return 0
@@ -210,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                 input_dir=args.input,
                 figures_dir=args.figures_dir,
                 allow_unverified=args.allow_unverified,
+                historical_results_dir=args.historical_results_dir,
             )
         except ProvenanceIntegrityError as exc:
             print(str(exc), file=sys.stderr)

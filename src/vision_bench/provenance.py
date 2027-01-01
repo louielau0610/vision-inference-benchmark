@@ -34,6 +34,10 @@ PROVENANCE_SCHEMA_VERSION = "2.0"
 SUPPORTED_SCHEMA_VERSIONS = frozenset({"2.0"})
 VALID_PROVENANCE_ORIGINS = frozenset({"native", "migrated_legacy"})
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+LEGACY_16HEX_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+
+ARRAY_FINGERPRINT_FORMAT_V2 = "sha256_dtype_shape_c_contiguous_v2"
+LEGACY_G6_LOGITS_FINGERPRINT_FORMAT = "legacy_prefix_32bytes_sha256_16hex_v1"
 
 
 def utc_now_iso() -> str:
@@ -70,6 +74,75 @@ def fingerprint_strings(items: list[str]) -> str:
         h.update(item.encode("utf-8"))
         h.update(b"\n")
     return h.hexdigest()[:16]
+
+
+def fingerprint_ndarray(arr: Any) -> str:
+    """Compute a full-array 64-hex SHA-256 digest covering dtype, shape, and all elements.
+
+    Normalizes array layout to C-contiguous order and canonical little-endian byte order
+    for multi-byte scalar dtypes so identical logical arrays yield identical digests
+    across memory layouts and platforms. Imports NumPy lazily so provenance auditing
+    remains stdlib-only when NumPy is not installed.
+    """
+    import numpy as np
+
+    a = np.asarray(arr)
+    if a.dtype.itemsize > 1 and a.dtype.byteorder in (">", "="):
+        canonical_dtype = a.dtype.newbyteorder("<")
+    else:
+        canonical_dtype = a.dtype
+    c_arr = np.ascontiguousarray(a, dtype=canonical_dtype)
+
+    header = json.dumps(
+        {
+            "format": ARRAY_FINGERPRINT_FORMAT_V2,
+            "dtype": canonical_dtype.str,
+            "shape": list(c_arr.shape),
+            "order": "C",
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    h = hashlib.sha256()
+    h.update(header)
+    h.update(b"\x00")
+    h.update(c_arr.tobytes(order="C"))
+    return h.hexdigest()
+
+
+def classify_logits_fingerprint(record: dict[str, Any]) -> dict[str, Any]:
+    """Classify a run record's logits_fingerprint format and coverage scope (v2 full-array vs legacy prefix)."""
+    fp = record.get("logits_fingerprint")
+    fmt = record.get("logits_fingerprint_format")
+    if fmt == ARRAY_FINGERPRINT_FORMAT_V2 and _is_valid_sha256(fp):
+        return {
+            "format": ARRAY_FINGERPRINT_FORMAT_V2,
+            "is_full_array_sha256": True,
+            "is_legacy_prefix": False,
+            "coverage_scope": "full_array_dtype_shape_c_contiguous_sha256",
+            "fingerprint": fp,
+        }
+    if fmt is None and isinstance(fp, str) and bool(LEGACY_16HEX_RE.match(fp)):
+        return {
+            "format": LEGACY_G6_LOGITS_FINGERPRINT_FORMAT,
+            "is_full_array_sha256": False,
+            "is_legacy_prefix": True,
+            "coverage_scope": "first_32_bytes_only_legacy_prefix_16hex",
+            "note": (
+                "Historical Phase 2.1 fingerprint hashed only the first 32 raw bytes "
+                "(8 float32 elements) of the logits array. Full-array numerical parity "
+                "was still verified at runtime via np.array_equal/np.abs on the complete array."
+            ),
+            "fingerprint": fp,
+        }
+    return {
+        "format": str(fmt) if fmt is not None else "unknown",
+        "is_full_array_sha256": False,
+        "is_legacy_prefix": False,
+        "coverage_scope": "unrecognized_or_missing",
+        "fingerprint": fp,
+    }
 
 
 def _is_valid_size_bytes(val: Any) -> bool:

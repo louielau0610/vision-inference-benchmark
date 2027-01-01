@@ -1,0 +1,5 @@
+experiment,model,batch_size,condition,num_processes,trials_per_process,process_mean_ms,between_process_std_ms,within_process_std_ms,rel_diff_vs_r0_pct,paired_t_pvalue_vs_r0,after_fp32_allocated_mb,after_residency_allocated_mb,peak_allocated_mb,peak_reserved_mb,nvml_used_mb_max,max_abs_logit_diff,exact_bitwise_equal
+exp_g6_isolated_residency,vit_b_16,32,R0_standalone_fp32,3,5,1967.7958658854168,35.231887366758414,51.39987817292296,0.0,,473.7842,473.7842,722.375,844.0,2138.1055,0.0,True
+exp_g6_isolated_residency,vit_b_16,32,R1_fp32_plus_fp16_model_copy,3,5,2002.8765380859375,289.4149724543844,174.60459127329193,1.7827393993805396,0.833600383965475,473.7842,650.1294,898.7202,1004.0,2297.7305,0.0,True
+exp_g6_isolated_residency,vit_b_16,32,R2_fp32_plus_inert_tensor,3,5,1910.8630208333334,156.8284150700746,55.64357724879742,-2.8932292235742785,0.6584275535188038,473.7842,639.7842,888.375,1010.0,2303.6055,0.0,True
+exp_g6_isolated_residency,vit_b_16,32,R3_cast_fp16_engine_context,3,5,2019.6752766927084,242.45863703714485,106.0724081847701,2.6364223904875583,0.7730571334348566,143.5547,650.1294,898.7202,1004.0,2304.6211,0.0,True

@@ -1,0 +1,53 @@
+# Experiment G6 — Isolated-Process GPU Memory Residency Ablation (Phase 2.1 Supplemental)
+# Tests R0 (Standalone FP32), R1 (FP32 + resident FP16 model copy), R2 (FP32 + matched inert tensor),
+# and R3 (AdaptivePrecisionEngine fp16_cast context) with EACH condition in a brand-new OS process
+# so ZERO sibling models co-reside in VRAM.
+#
+# Output directory is strictly isolated from results/full_gpu and results/baseline_stability.
+
+name: baseline_stability_g6
+seed: 42
+device: auto
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/baseline_stability_g6
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+adaptive_precision:
+  enabled: false
+region_workload:
+  enabled: false
+
+baseline_stability:
+  enabled: true
+  mode: residency_ablation
+  primary_model: vit_b_16
+  control_models: []
+  primary_batch_size: 32
+  extended_batch_sizes: []
+  dataset: imagenette
+  max_samples: 3925
+  calibration_fraction: 0.30
+  timing_max_samples: 250
+  warmup_passes: 2
+  telemetry_enabled: true
+  telemetry_backend: auto
+  telemetry_interval_ms: 100.0
+  residency_ablation_blocks: 3
+  residency_trials_per_process: 5
+  residency_include_r3_cast_context: true
+  residency_use_subprocesses: true
+  expected_timing_subset_fingerprint: b5c2a9a9694fba17
+  min_trials_per_condition: 5
