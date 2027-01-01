@@ -412,12 +412,29 @@ def plot_timing_methodology_comparison(exp_g: dict[str, Any], out_dir: Path) -> 
 
 
 def plot_adaptive_controlled_reeval(exp_g: dict[str, Any], out_dir: Path) -> list[Path]:
-    """Figure 20: Controlled Re-evaluation of Strict FP32 vs. Static BF16 AMP vs. Adaptive BF16 AMP (τ=0.02)."""
+    """Figure 20: Controlled Re-evaluation of Strict FP32 vs. Static BF16 AMP vs. Adaptive BF16 AMP (τ=0.02).
+
+    Refuses to plot any model entry whose cross-session comparability failed or whose pooled
+    estimates were suppressed (`comparability_valid=False`, `policy_summaries=None`, or failed audit).
+    """
+    from vision_bench.metrics.stability import audit_historical_adaptive_reevaluation
+
     reeval = exp_g.get("adaptive_reevaluation", {})
     if not reeval:
         return []
 
-    models = list(reeval.keys())
+    models = [
+        mname
+        for mname, entry in reeval.items()
+        if isinstance(entry, dict)
+        and entry.get("comparability_valid") is not False
+        and entry.get("pooled_estimates_status") != "suppressed_non_comparable"
+        and isinstance(entry.get("policy_summaries"), dict)
+        and audit_historical_adaptive_reevaluation(entry).get("status") != "FAIL"
+    ]
+    if not models:
+        return []
+
     apply_publication_style()
     fig, axes = plt.subplots(1, len(models), figsize=(5.8 * len(models), 4.7), squeeze=False)
 

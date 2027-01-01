@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -1544,4 +1545,940 @@ def evaluate_performance_stability(
             "INCONCLUSIVE": statuses.count("INCONCLUSIVE"),
         },
         "checks": [c.to_dict() for c in checks],
+    }
+
+
+_ADAPTIVE_RELIABILITY_FIELDS: tuple[str, ...] = (
+    "num_samples_timing_subset",
+    "residual_top1_flips_vs_fp32",
+    "residual_disagreement_rate_vs_fp32",
+    "ground_truth_top1_acc_timing_subset",
+    "fallback_rate",
+    "fallback_samples",
+    "total_samples",
+    "zero_fallback_batches",
+    "partial_fallback_batches",
+    "full_fallback_batches",
+)
+
+
+def _is_valid_positive_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _is_valid_nonneg_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def _is_valid_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _values_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(float(a), float(b), rel_tol=1e-9, abs_tol=1e-12)
+    return a == b
+
+
+def _expected_adaptive_policies(low_precision: str, margin_threshold: float) -> list[str]:
+    return [
+        "strict_fp32",
+        f"static_{low_precision}",
+        f"adaptive_{low_precision}_margin_{float(margin_threshold):g}",
+    ]
+
+
+def _evaluate_reliability_consistency(
+    session_rel_records: Sequence[tuple[str, Any]],
+) -> dict[str, Any]:
+    """Compare observed `reliability_250` records across sessions independently of config comparability."""
+    discrepancies: list[dict[str, Any]] = []
+    unverifiable_sessions: list[str] = []
+    present: list[tuple[str, dict[str, Any]]] = []
+
+    for sid, rel in session_rel_records:
+        if not isinstance(rel, dict) or not rel:
+            unverifiable_sessions.append(sid)
+            discrepancies.append(
+                {
+                    "scope": "reliability_consistency",
+                    "session_id": sid,
+                    "policy": None,
+                    "field": "reliability_250",
+                    "observed": rel,
+                    "expected": "non-empty reliability_250 mapping",
+                    "reason": "missing_reliability_250",
+                }
+            )
+        else:
+            present.append((sid, rel))
+
+    mismatch_found = False
+    if len(present) >= 2:
+        base_sid, base_rel = present[0]
+        base_policies = sorted(base_rel.keys())
+        for sid, rel in present[1:]:
+            cur_policies = sorted(rel.keys())
+            if cur_policies != base_policies:
+                mismatch_found = True
+                discrepancies.append(
+                    {
+                        "scope": "reliability_consistency",
+                        "session_id": sid,
+                        "baseline_session_id": base_sid,
+                        "policy": None,
+                        "field": "policies",
+                        "observed": cur_policies,
+                        "expected": base_policies,
+                        "reason": "reliability_policy_set_mismatch",
+                    }
+                )
+            for pol in sorted(set(base_policies) & set(cur_policies)):
+                b_pol = base_rel.get(pol)
+                c_pol = rel.get(pol)
+                if not isinstance(b_pol, dict) or not isinstance(c_pol, dict):
+                    mismatch_found = True
+                    discrepancies.append(
+                        {
+                            "scope": "reliability_consistency",
+                            "session_id": sid,
+                            "baseline_session_id": base_sid,
+                            "policy": pol,
+                            "field": "policy_reliability_record",
+                            "observed": c_pol,
+                            "expected": b_pol,
+                            "reason": "reliability_value_mismatch",
+                        }
+                    )
+                    continue
+                keys_to_check = sorted(
+                    (set(_ADAPTIVE_RELIABILITY_FIELDS) | set(b_pol.keys()) | set(c_pol.keys()))
+                    - {"model_copy_overhead_mb"}
+                )
+                for fk in keys_to_check:
+                    if fk not in b_pol and fk not in c_pol:
+                        continue
+                    v_b = b_pol.get(fk)
+                    v_c = c_pol.get(fk)
+                    if not _values_equal(v_b, v_c):
+                        mismatch_found = True
+                        discrepancies.append(
+                            {
+                                "scope": "reliability_consistency",
+                                "session_id": sid,
+                                "baseline_session_id": base_sid,
+                                "policy": pol,
+                                "field": fk,
+                                "observed": v_c,
+                                "expected": v_b,
+                                "reason": "reliability_value_mismatch",
+                            }
+                        )
+
+    if mismatch_found:
+        status = "INCONSISTENT"
+        consistent: bool | None = False
+    elif unverifiable_sessions or not present:
+        status = "UNVERIFIABLE"
+        consistent = None
+    else:
+        status = "CONSISTENT"
+        consistent = True
+
+    return {
+        "status": status,
+        "consistent": consistent,
+        "sessions_checked": len(present),
+        "sessions_total": len(session_rel_records),
+        "unverifiable_sessions": unverifiable_sessions,
+        "discrepancies": discrepancies,
+    }
+
+
+def _validate_adaptive_session_trials(
+    *,
+    sid: str,
+    trials: Any,
+    expected_policies: Sequence[str] | None,
+    expected_model: str | None,
+    expected_batch_size: int | None,
+    session_index: int | None = None,
+) -> tuple[list[dict[str, Any]], int, int, int]:
+    """Validate trial-level metadata, policy coverage, trial_index uniqueness/contiguity, and 3-way pairing."""
+    discrepancies: list[dict[str, Any]] = []
+    mismatches = 0
+    coverage_issues = 0
+    pairing_issues = 0
+
+    def _entry(
+        scope: str,
+        field: str,
+        observed: Any,
+        expected: Any,
+        reason: str,
+        policy: str | None = None,
+    ) -> dict[str, Any]:
+        rec: dict[str, Any] = {
+            "scope": scope,
+            "session_id": sid,
+            "policy": policy,
+            "field": field,
+            "observed": observed,
+            "expected": expected,
+            "reason": reason,
+        }
+        if session_index is not None:
+            rec["session_index"] = session_index
+        return rec
+
+    if not isinstance(trials, list) or not trials:
+        pairing_issues += 1
+        discrepancies.append(
+            _entry("trial_pairing", "trials", trials, "non-empty list of trial records", "missing_trials")
+        )
+        return discrepancies, mismatches, coverage_issues, pairing_issues
+
+    by_policy_indices: dict[str, list[Any]] = {}
+    for t_pos, tr in enumerate(trials):
+        if not isinstance(tr, dict):
+            pairing_issues += 1
+            discrepancies.append(
+                _entry("trial_pairing", f"trials[{t_pos}]", type(tr).__name__, "dict", "invalid_trial_record")
+            )
+            continue
+
+        pol = tr.get("policy")
+        if _is_missing_invariant(pol) or not isinstance(pol, str):
+            pairing_issues += 1
+            discrepancies.append(
+                _entry("trial_pairing", f"trials[{t_pos}].policy", pol, "non-empty policy name", "missing_trial_policy")
+            )
+            continue
+
+        by_policy_indices.setdefault(pol, []).append(tr.get("trial_index"))
+
+        if not _is_valid_finite_number(tr.get("latency_ms")):
+            pairing_issues += 1
+            discrepancies.append(
+                _entry(
+                    "trial_pairing",
+                    "latency_ms",
+                    tr.get("latency_ms"),
+                    "finite numeric latency_ms",
+                    "missing_or_invalid_latency",
+                    policy=pol,
+                )
+            )
+
+        if "session_id" in tr and tr.get("session_id") is not None and str(tr["session_id"]) != sid:
+            mismatches += 1
+            discrepancies.append(
+                _entry(
+                    "within_session",
+                    "trial.session_id",
+                    tr.get("session_id"),
+                    sid,
+                    "trial_session_id_mismatch",
+                    policy=pol,
+                )
+            )
+        if expected_model is not None and "model" in tr and tr.get("model") is not None and tr["model"] != expected_model:
+            mismatches += 1
+            discrepancies.append(
+                _entry(
+                    "within_session",
+                    "trial.model",
+                    tr.get("model"),
+                    expected_model,
+                    "trial_model_mismatch",
+                    policy=pol,
+                )
+            )
+        if (
+            expected_batch_size is not None
+            and "batch_size" in tr
+            and tr.get("batch_size") is not None
+            and (not _is_valid_positive_int(tr["batch_size"]) or tr["batch_size"] != expected_batch_size)
+        ):
+            mismatches += 1
+            discrepancies.append(
+                _entry(
+                    "within_session",
+                    "trial.batch_size",
+                    tr.get("batch_size"),
+                    expected_batch_size,
+                    "trial_batch_size_mismatch",
+                    policy=pol,
+                )
+            )
+
+    observed_policies = set(by_policy_indices.keys())
+    if expected_policies is not None:
+        exp_set = set(expected_policies)
+        for missing_pol in sorted(exp_set - observed_policies):
+            coverage_issues += 1
+            discrepancies.append(
+                _entry(
+                    "within_session_coverage",
+                    "policy_presence",
+                    "missing",
+                    missing_pol,
+                    "missing_policy_in_session",
+                    policy=missing_pol,
+                )
+            )
+        for extra_pol in sorted(observed_policies - exp_set):
+            coverage_issues += 1
+            discrepancies.append(
+                _entry(
+                    "within_session_coverage",
+                    "policy_presence",
+                    extra_pol,
+                    sorted(exp_set),
+                    "unexpected_policy_in_session",
+                    policy=extra_pol,
+                )
+            )
+
+    valid_sets_by_policy: dict[str, set[int]] = {}
+    for pol, idx_list in sorted(by_policy_indices.items()):
+        invalid_vals = [x for x in idx_list if not _is_valid_nonneg_int(x)]
+        if invalid_vals:
+            pairing_issues += 1
+            discrepancies.append(
+                _entry(
+                    "trial_pairing",
+                    "trial_index",
+                    invalid_vals,
+                    "non-negative integer trial_index",
+                    "missing_or_invalid_trial_index",
+                    policy=pol,
+                )
+            )
+        valid_ints = [int(x) for x in idx_list if _is_valid_nonneg_int(x)]
+        if len(valid_ints) != len(set(valid_ints)):
+            dups = sorted({x for x in valid_ints if valid_ints.count(x) > 1})
+            pairing_issues += 1
+            discrepancies.append(
+                _entry(
+                    "trial_pairing",
+                    "trial_index",
+                    dups,
+                    "unique trial_index per (session, policy)",
+                    "duplicate_trial_index",
+                    policy=pol,
+                )
+            )
+        idx_set = set(valid_ints)
+        valid_sets_by_policy[pol] = idx_set
+        if idx_set:
+            expected_range = set(range(max(idx_set) + 1))
+            missing_gap = sorted(expected_range - idx_set)
+            if missing_gap:
+                pairing_issues += 1
+                discrepancies.append(
+                    _entry(
+                        "trial_pairing",
+                        "trial_index",
+                        {"missing_indices": missing_gap, "observed_indices": sorted(idx_set)},
+                        sorted(expected_range),
+                        "missing_trial_index_gap",
+                        policy=pol,
+                    )
+                )
+
+    ref_indices = valid_sets_by_policy.get("strict_fp32")
+    if ref_indices is None:
+        if expected_policies is None:
+            coverage_issues += 1
+            discrepancies.append(
+                _entry(
+                    "within_session_coverage",
+                    "policy_presence",
+                    "missing",
+                    "strict_fp32",
+                    "missing_reference_policy",
+                    policy="strict_fp32",
+                )
+            )
+    elif not ref_indices:
+        pairing_issues += 1
+        discrepancies.append(
+            _entry(
+                "trial_pairing",
+                "paired_trial_indices",
+                [],
+                "non-empty strict_fp32 trial indices",
+                "empty_reference_policy_trials",
+                policy="strict_fp32",
+            )
+        )
+    else:
+        for pol, c_set in sorted(valid_sets_by_policy.items()):
+            if pol == "strict_fp32":
+                continue
+            if c_set != ref_indices:
+                pairing_issues += 1
+                discrepancies.append(
+                    _entry(
+                        "trial_pairing",
+                        "paired_trial_indices",
+                        {
+                            "missing_vs_strict_fp32": sorted(ref_indices - c_set),
+                            "extra_vs_strict_fp32": sorted(c_set - ref_indices),
+                        },
+                        sorted(ref_indices),
+                        "incomplete_trial_pairing",
+                        policy=pol,
+                    )
+                )
+
+    return discrepancies, mismatches, coverage_issues, pairing_issues
+
+
+def validate_adaptive_reeval_sessions(
+    sessions: Sequence[dict[str, Any]],
+    *,
+    expected_model: str | None = None,
+    expected_batch_size: int | None = None,
+    expected_low_precision: str | None = None,
+    expected_margin_threshold: float | None = None,
+) -> dict[str, Any]:
+    """Strictly validate cross-session comparability for adaptive precision re-evaluation.
+
+    Validates TF32 matmul/cuDNN flags, timing_subset_fingerprint, model, batch_size,
+    low_precision, margin_threshold, session_id uniqueness, required-field presence, and
+    per-policy trial_index completeness/uniqueness/pairing. Explicitly separates
+    configuration/pairing comparability (`comparability_valid`) from observed reliability
+    consistency across sessions (`reliability_consistency`).
+    """
+    if not sessions:
+        return {
+            "status": "INCONCLUSIVE",
+            "comparability_valid": False,
+            "discrepancies": [
+                {
+                    "scope": "suite",
+                    "session_id": None,
+                    "field": "sessions",
+                    "observed": [],
+                    "expected": "non-empty list of adaptive re-evaluation sessions",
+                    "reason": "missing_sessions",
+                }
+            ],
+            "missing_field_count": 1,
+            "mismatch_count": 0,
+            "session_id_issue_count": 0,
+            "coverage_issue_count": 0,
+            "pairing_issue_count": 0,
+            "reliability_consistency": {
+                "status": "UNVERIFIABLE",
+                "consistent": None,
+                "sessions_checked": 0,
+                "sessions_total": 0,
+                "unverifiable_sessions": [],
+                "discrepancies": [],
+            },
+        }
+
+    discrepancies: list[dict[str, Any]] = []
+    missing_fields = 0
+    mismatches = 0
+    session_id_issues = 0
+    coverage_issues = 0
+    pairing_issues = 0
+
+    seen_sids: set[str] = set()
+    extracted_configs: list[tuple[int, str, dict[str, Any]]] = []
+    rel_records: list[tuple[str, Any]] = []
+
+    for idx, sess in enumerate(sessions):
+        if not isinstance(sess, dict):
+            missing_fields += 1
+            discrepancies.append(
+                {
+                    "scope": "within_session",
+                    "session_index": idx,
+                    "session_id": None,
+                    "field": "session",
+                    "observed": type(sess).__name__,
+                    "expected": "dict",
+                    "reason": "invalid_session_record",
+                }
+            )
+            continue
+
+        raw_sid = sess.get("session_id")
+        if _is_missing_invariant(raw_sid) or not isinstance(raw_sid, str):
+            missing_fields += 1
+            sid_label = f"session_index_{idx}"
+            discrepancies.append(
+                {
+                    "scope": "session_identity",
+                    "session_index": idx,
+                    "session_id": None,
+                    "field": "session_id",
+                    "observed": raw_sid,
+                    "expected": "non-empty unique session_id",
+                    "reason": "missing_required_field",
+                }
+            )
+        else:
+            sid_label = raw_sid
+            if raw_sid in seen_sids:
+                session_id_issues += 1
+                discrepancies.append(
+                    {
+                        "scope": "session_identity",
+                        "session_index": idx,
+                        "session_id": raw_sid,
+                        "field": "session_id",
+                        "observed": raw_sid,
+                        "expected": "unique session_id across sessions",
+                        "reason": "duplicate_session_id",
+                    }
+                )
+            seen_sids.add(raw_sid)
+
+        # Required configuration fields (never treat missing/null as valid or equal)
+        tf32_raw = sess.get("tf32_state")
+        tf32_dict = tf32_raw if isinstance(tf32_raw, dict) else {}
+        if not isinstance(tf32_raw, dict):
+            missing_fields += 1
+            discrepancies.append(
+                {
+                    "scope": "within_session",
+                    "session_index": idx,
+                    "session_id": sid_label,
+                    "field": "tf32_state",
+                    "observed": tf32_raw,
+                    "expected": "dict containing bool tf32_matmul_allowed and tf32_cudnn_allowed",
+                    "reason": "missing_required_field",
+                }
+            )
+
+        cfg_vals: dict[str, Any] = {
+            "model": sess.get("model"),
+            "batch_size": sess.get("batch_size"),
+            "low_precision": sess.get("low_precision"),
+            "margin_threshold": sess.get("margin_threshold"),
+            "timing_subset_fingerprint": sess.get("timing_subset_fingerprint"),
+            "tf32_matmul_allowed": tf32_dict.get("tf32_matmul_allowed"),
+            "tf32_cudnn_allowed": tf32_dict.get("tf32_cudnn_allowed"),
+        }
+
+        field_validators: dict[str, tuple[Any, str]] = {
+            "model": (lambda v: isinstance(v, str) and bool(v.strip()), "non-empty string"),
+            "batch_size": (_is_valid_positive_int, "positive integer"),
+            "low_precision": (lambda v: isinstance(v, str) and bool(v.strip()), "non-empty string"),
+            "margin_threshold": (_is_valid_finite_number, "finite number"),
+            "timing_subset_fingerprint": (lambda v: isinstance(v, str) and bool(v.strip()), "non-empty fingerprint string"),
+            "tf32_matmul_allowed": (lambda v: isinstance(v, bool), "boolean"),
+            "tf32_cudnn_allowed": (lambda v: isinstance(v, bool), "boolean"),
+        }
+
+        valid_cfg: dict[str, Any] = {}
+        for fk, (validator, exp_desc) in field_validators.items():
+            val = cfg_vals[fk]
+            if not validator(val):
+                missing_fields += 1
+                discrepancies.append(
+                    {
+                        "scope": "within_session",
+                        "session_index": idx,
+                        "session_id": sid_label,
+                        "field": fk,
+                        "observed": val,
+                        "expected": exp_desc,
+                        "reason": "missing_required_field",
+                    }
+                )
+            else:
+                valid_cfg[fk] = val
+
+        # Check explicit expected configuration arguments when provided
+        expected_map = {
+            "model": expected_model,
+            "batch_size": expected_batch_size,
+            "low_precision": expected_low_precision,
+            "margin_threshold": expected_margin_threshold,
+        }
+        for fk, exp_val in expected_map.items():
+            if exp_val is not None and fk in valid_cfg and not _values_equal(valid_cfg[fk], exp_val):
+                mismatches += 1
+                discrepancies.append(
+                    {
+                        "scope": "within_session",
+                        "session_index": idx,
+                        "session_id": sid_label,
+                        "field": fk,
+                        "observed": valid_cfg[fk],
+                        "expected": exp_val,
+                        "reason": "expected_config_mismatch",
+                    }
+                )
+
+        extracted_configs.append((idx, sid_label, valid_cfg))
+        rel_records.append((sid_label, sess.get("reliability_250")))
+
+    # Cross-session configuration invariance across all required keys
+    compare_fields = (
+        "model",
+        "batch_size",
+        "low_precision",
+        "margin_threshold",
+        "timing_subset_fingerprint",
+        "tf32_matmul_allowed",
+        "tf32_cudnn_allowed",
+    )
+    baseline_values: dict[str, tuple[str, Any]] = {}
+    for idx, sid_label, valid_cfg in extracted_configs:
+        for fk in compare_fields:
+            if fk not in valid_cfg:
+                continue
+            if fk not in baseline_values:
+                baseline_values[fk] = (sid_label, valid_cfg[fk])
+                continue
+            base_sid, base_val = baseline_values[fk]
+            if not _values_equal(valid_cfg[fk], base_val):
+                mismatches += 1
+                discrepancies.append(
+                    {
+                        "scope": "cross_session",
+                        "session_index": idx,
+                        "session_id": sid_label,
+                        "baseline_session_id": base_sid,
+                        "field": fk,
+                        "observed": valid_cfg[fk],
+                        "expected": base_val,
+                        "reason": "cross_session_config_mismatch",
+                    }
+                )
+
+    # Resolve canonical expected policy set for trial validation
+    eff_lp = expected_low_precision or (
+        baseline_values["low_precision"][1] if "low_precision" in baseline_values else None
+    )
+    eff_tau = expected_margin_threshold if expected_margin_threshold is not None else (
+        baseline_values["margin_threshold"][1] if "margin_threshold" in baseline_values else None
+    )
+    expected_policies = (
+        _expected_adaptive_policies(str(eff_lp), float(eff_tau))
+        if eff_lp is not None and eff_tau is not None
+        else None
+    )
+
+    # Per-session trial completeness, uniqueness, contiguity, and 3-way pairing
+    for idx, sid_label, valid_cfg in extracted_configs:
+        sess = sessions[idx]
+        t_disc, t_mis, t_cov, t_pair = _validate_adaptive_session_trials(
+            sid=sid_label,
+            trials=sess.get("trials"),
+            expected_policies=expected_policies,
+            expected_model=valid_cfg.get("model"),
+            expected_batch_size=valid_cfg.get("batch_size"),
+            session_index=idx,
+        )
+        discrepancies.extend(t_disc)
+        mismatches += t_mis
+        coverage_issues += t_cov
+        pairing_issues += t_pair
+
+    reliability_consistency = _evaluate_reliability_consistency(rel_records)
+
+    total_comparability_issues = (
+        missing_fields + mismatches + session_id_issues + coverage_issues + pairing_issues
+    )
+    comparability_valid = total_comparability_issues == 0
+    status = "PASS" if comparability_valid else "FAIL"
+
+    return {
+        "status": status,
+        "comparability_valid": comparability_valid,
+        "discrepancies": discrepancies,
+        "missing_field_count": missing_fields,
+        "mismatch_count": mismatches,
+        "session_id_issue_count": session_id_issues,
+        "coverage_issue_count": coverage_issues,
+        "pairing_issue_count": pairing_issues,
+        "reliability_consistency": reliability_consistency,
+    }
+
+
+def audit_historical_adaptive_reevaluation(entry: dict[str, Any]) -> dict[str, Any]:
+    """Audit an adaptive_reevaluation entry with strict backwards compatibility for historical artifacts.
+
+    - For Phase 2.2+ entries containing full per-session `sessions`, delegates directly to
+      `validate_adaptive_reeval_sessions`.
+    - For historical Phase 2.0/2.1 entries lacking per-session TF32/fingerprint/reliability
+      records, validates all present top-level and trial-level invariants, explicitly lists
+      missing fields as `UNVERIFIABLE`, never fabricates metadata, and never reports `PASS`.
+    """
+    if isinstance(entry.get("sessions"), list) and len(entry["sessions"]) > 0:
+        res = validate_adaptive_reeval_sessions(
+            entry["sessions"],
+            expected_model=entry.get("model") if isinstance(entry.get("model"), str) else None,
+            expected_batch_size=(
+                entry.get("batch_size") if _is_valid_positive_int(entry.get("batch_size")) else None
+            ),
+            expected_low_precision=(
+                entry.get("low_precision") if isinstance(entry.get("low_precision"), str) else None
+            ),
+            expected_margin_threshold=(
+                float(entry["margin_threshold"])
+                if _is_valid_finite_number(entry.get("margin_threshold"))
+                else None
+            ),
+        )
+        return {
+            **res,
+            "historical_legacy_schema": False,
+            "present_checks_valid": bool(res["comparability_valid"]),
+            "unverifiable_fields": [],
+        }
+
+    discrepancies: list[dict[str, Any]] = []
+    unverifiable_fields: list[str] = ["sessions"]
+    missing_fields = 0
+    mismatches = 0
+    coverage_issues = 0
+    pairing_issues = 0
+
+    model = entry.get("model")
+    batch_size = entry.get("batch_size")
+    low_precision = entry.get("low_precision")
+    margin_threshold = entry.get("margin_threshold")
+    num_sessions = entry.get("num_sessions")
+    top_fp = entry.get("timing_subset_fingerprint")
+
+    for fk, ok, exp in (
+        ("model", isinstance(model, str) and bool(model.strip()), "non-empty string"),
+        ("batch_size", _is_valid_positive_int(batch_size), "positive integer"),
+        ("low_precision", isinstance(low_precision, str) and bool(low_precision.strip()), "non-empty string"),
+        ("margin_threshold", _is_valid_finite_number(margin_threshold), "finite number"),
+        ("num_sessions", _is_valid_positive_int(num_sessions), "positive integer"),
+        ("timing_subset_fingerprint", isinstance(top_fp, str) and bool(top_fp.strip()), "non-empty fingerprint string"),
+    ):
+        if not ok:
+            missing_fields += 1
+            discrepancies.append(
+                {
+                    "scope": "historical_top_level",
+                    "session_id": None,
+                    "field": fk,
+                    "observed": entry.get(fk),
+                    "expected": exp,
+                    "reason": "missing_required_field",
+                }
+            )
+
+    expected_policies = (
+        _expected_adaptive_policies(str(low_precision), float(margin_threshold))
+        if isinstance(low_precision, str) and low_precision.strip() and _is_valid_finite_number(margin_threshold)
+        else None
+    )
+
+    raw_trials = entry.get("per_session_trials")
+    trials_by_sid: dict[str, list[dict[str, Any]]] = {}
+    if not isinstance(raw_trials, list) or not raw_trials:
+        pairing_issues += 1
+        discrepancies.append(
+            {
+                "scope": "historical_trials",
+                "session_id": None,
+                "field": "per_session_trials",
+                "observed": raw_trials,
+                "expected": "non-empty list of trial records",
+                "reason": "missing_trials",
+            }
+        )
+    else:
+        for t_pos, tr in enumerate(raw_trials):
+            if not isinstance(tr, dict):
+                pairing_issues += 1
+                discrepancies.append(
+                    {
+                        "scope": "historical_trials",
+                        "session_id": None,
+                        "field": f"per_session_trials[{t_pos}]",
+                        "observed": type(tr).__name__,
+                        "expected": "dict",
+                        "reason": "invalid_trial_record",
+                    }
+                )
+                continue
+            sid = tr.get("session_id")
+            if _is_missing_invariant(sid) or not isinstance(sid, str):
+                missing_fields += 1
+                discrepancies.append(
+                    {
+                        "scope": "historical_trials",
+                        "session_id": None,
+                        "field": f"per_session_trials[{t_pos}].session_id",
+                        "observed": sid,
+                        "expected": "non-empty session_id",
+                        "reason": "missing_required_field",
+                    }
+                )
+                continue
+            trials_by_sid.setdefault(sid, []).append(tr)
+
+        if _is_valid_positive_int(num_sessions) and len(trials_by_sid) != num_sessions:
+            coverage_issues += 1
+            discrepancies.append(
+                {
+                    "scope": "historical_trials",
+                    "session_id": None,
+                    "field": "num_sessions",
+                    "observed": len(trials_by_sid),
+                    "expected": num_sessions,
+                    "reason": "session_count_mismatch",
+                }
+            )
+
+        for sid, s_trials in sorted(trials_by_sid.items()):
+            t_disc, t_mis, t_cov, t_pair = _validate_adaptive_session_trials(
+                sid=sid,
+                trials=s_trials,
+                expected_policies=expected_policies,
+                expected_model=model if isinstance(model, str) else None,
+                expected_batch_size=batch_size if _is_valid_positive_int(batch_size) else None,
+            )
+            discrepancies.extend(t_disc)
+            mismatches += t_mis
+            coverage_issues += t_cov
+            pairing_issues += t_pair
+
+    observed_sids = sorted(trials_by_sid.keys())
+
+    # Audit per-session TF32 state if present, else explicitly mark UNVERIFIABLE
+    per_sess_tf32 = entry.get("per_session_tf32_state")
+    if not isinstance(per_sess_tf32, dict) or not per_sess_tf32:
+        unverifiable_fields.append("per_session_tf32_state")
+    else:
+        tf32_base: dict[str, tuple[str, bool]] = {}
+        for sid in observed_sids:
+            tstate = per_sess_tf32.get(sid)
+            if not isinstance(tstate, dict):
+                unverifiable_fields.append(f"per_session_tf32_state[{sid}]")
+                continue
+            for tk in ("tf32_matmul_allowed", "tf32_cudnn_allowed"):
+                tv = tstate.get(tk)
+                if not isinstance(tv, bool):
+                    missing_fields += 1
+                    discrepancies.append(
+                        {
+                            "scope": "historical_per_session",
+                            "session_id": sid,
+                            "field": tk,
+                            "observed": tv,
+                            "expected": "boolean",
+                            "reason": "missing_required_field",
+                        }
+                    )
+                elif tk not in tf32_base:
+                    tf32_base[tk] = (sid, tv)
+                elif tv != tf32_base[tk][1]:
+                    mismatches += 1
+                    discrepancies.append(
+                        {
+                            "scope": "cross_session",
+                            "session_id": sid,
+                            "baseline_session_id": tf32_base[tk][0],
+                            "field": tk,
+                            "observed": tv,
+                            "expected": tf32_base[tk][1],
+                            "reason": "cross_session_config_mismatch",
+                        }
+                    )
+
+    # Audit per-session timing subset fingerprints if present, else explicitly mark UNVERIFIABLE
+    per_sess_fp = entry.get("per_session_fingerprints")
+    if not isinstance(per_sess_fp, dict) or not per_sess_fp:
+        unverifiable_fields.append("per_session_fingerprints")
+    else:
+        base_fp_pair: tuple[str, str] | None = None
+        for sid in observed_sids:
+            fp_val = per_sess_fp.get(sid)
+            if not isinstance(fp_val, str) or not fp_val.strip():
+                unverifiable_fields.append(f"per_session_fingerprints[{sid}]")
+                continue
+            if base_fp_pair is None:
+                base_fp_pair = (sid, fp_val)
+            elif fp_val != base_fp_pair[1]:
+                mismatches += 1
+                discrepancies.append(
+                    {
+                        "scope": "cross_session",
+                        "session_id": sid,
+                        "baseline_session_id": base_fp_pair[0],
+                        "field": "timing_subset_fingerprint",
+                        "observed": fp_val,
+                        "expected": base_fp_pair[1],
+                        "reason": "cross_session_config_mismatch",
+                    }
+                )
+
+    # Audit per-session reliability consistency if present, else explicitly mark UNVERIFIABLE
+    per_sess_rel = entry.get("per_session_reliability_250")
+    if isinstance(per_sess_rel, dict) and per_sess_rel:
+        rel_consistency = _evaluate_reliability_consistency(
+            [(sid, per_sess_rel.get(sid)) for sid in observed_sids]
+        )
+    else:
+        unverifiable_fields.append("per_session_reliability_250")
+        rel_consistency = {
+            "status": "UNVERIFIABLE",
+            "consistent": None,
+            "sessions_checked": 1 if isinstance(entry.get("reliability_250"), dict) else 0,
+            "sessions_total": len(observed_sids) or int(num_sessions or 0),
+            "unverifiable_sessions": observed_sids[1:] if len(observed_sids) > 1 else observed_sids,
+            "discrepancies": [
+                {
+                    "scope": "reliability_consistency",
+                    "session_id": None,
+                    "policy": None,
+                    "field": "per_session_reliability_250",
+                    "observed": None,
+                    "expected": "per-session reliability_250 records for all sessions",
+                    "reason": "missing_historical_per_session_reliability",
+                }
+            ],
+        }
+
+    present_checks_valid = len(discrepancies) == 0
+    if not present_checks_valid:
+        status = "FAIL"
+        comparability_valid = False
+        note = "Historical adaptive_reevaluation artifact failed validation on present fields or trial pairing."
+    elif unverifiable_fields:
+        status = "UNVERIFIABLE"
+        comparability_valid = False
+        note = (
+            "Historical adaptive_reevaluation artifact passed all present top-level and trial-pairing "
+            "checks, but lacks per-session metadata fields "
+            f"({', '.join(unverifiable_fields)}); full cross-session comparability is UNVERIFIABLE "
+            "(missing fields are neither fabricated nor treated as PASS)."
+        )
+    else:
+        status = "PASS"
+        comparability_valid = True
+        note = "All per-session comparability checks passed."
+
+    return {
+        "status": status,
+        "comparability_valid": comparability_valid,
+        "present_checks_valid": present_checks_valid,
+        "historical_legacy_schema": True,
+        "unverifiable_fields": unverifiable_fields,
+        "discrepancies": discrepancies,
+        "missing_field_count": missing_fields,
+        "mismatch_count": mismatches,
+        "session_id_issue_count": 0,
+        "coverage_issue_count": coverage_issues,
+        "pairing_issue_count": pairing_issues,
+        "reliability_consistency": rel_consistency,
+        "note": note,
     }

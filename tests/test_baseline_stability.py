@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import numpy as np
+import pytest
 import torch
 import torch.nn as nn
 
@@ -19,7 +21,14 @@ from vision_bench.cli import main as cli_main
 from vision_bench.config import load_config
 from vision_bench.io_utils import detect_line_endings
 from vision_bench.models.registry import LoadedModel, ModelSpec
-from vision_bench.provenance import validate_suite_manifest
+from vision_bench.provenance import (
+    ARRAY_FINGERPRINT_FORMAT_V2,
+    LEGACY_G6_LOGITS_FINGERPRINT_FORMAT,
+    classify_logits_fingerprint,
+    fingerprint_ndarray,
+    validate_suite_manifest,
+)
+from vision_bench.telemetry import audit_trial_telemetry_alignment
 from vision_bench.visualization.plots import generate_all_reports_and_figures
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -221,18 +230,40 @@ baseline_stability:
     assert payload["primary_analysis"]["regression_audit"]["comparability_valid"] is True
     assert payload["operator_profiling"]["fp32_identical_attention_backend"] is True
     assert "vit_b_16" in payload["adaptive_reevaluation"]
+    assert payload["adaptive_reevaluation"]["vit_b_16"]["comparability_valid"] is True
+    assert payload["adaptive_reevaluation"]["vit_b_16"]["pooled_estimates_status"] == "valid"
+    assert payload["adaptive_reevaluation"]["vit_b_16"]["reliability_consistency"]["status"] == "CONSISTENT"
     assert "adaptive_speedup_ci95" in payload["adaptive_reevaluation"]["vit_b_16"]
     assert "per_session_reliability_250" in payload["adaptive_reevaluation"]["vit_b_16"]
     assert payload["timing_methodology"]["same_pass_wall_minus_cuda_event_ms"] is not None
     assert payload["timing_methodology"]["cross_trial_t3_minus_t2_comparison"] is not None
 
-    # Verify ALL telemetry-enabled phases preserved raw samples in exp_g_telemetry_samples.json
+    # Verify ALL telemetry-enabled phases preserved raw samples AND finalized windows match raw samples 100%
     tel_bundle = json.loads((out_dir / "exp_g_telemetry_samples.json").read_text(encoding="utf-8"))
     assert len(tel_bundle["primary_sessions"]) == 2
     assert len(tel_bundle["timing_methodology"]["samples"]) >= 2
     assert len(tel_bundle["workload_history"]["samples"]) >= 2
     assert len(tel_bundle["adaptive_reevaluation"]["vit_b_16"]) == 2
     assert len(tel_bundle["adaptive_reevaluation"]["vit_b_16"][0]["samples"]) >= 2
+
+    for sess, tel_entry in zip(payload["primary_sessions"], tel_bundle["primary_sessions"], strict=True):
+        al = audit_trial_telemetry_alignment(sess["trials"], tel_entry["samples"], interval_ms=5.0)
+        assert al["all_aligned"] is True, al["mismatches"]
+    al_tm = audit_trial_telemetry_alignment(
+        payload["timing_methodology"]["trials"], tel_bundle["timing_methodology"]["samples"], interval_ms=5.0
+    )
+    assert al_tm["all_aligned"] is True, al_tm["mismatches"]
+    al_wh = audit_trial_telemetry_alignment(
+        payload["workload_history"]["trials"], tel_bundle["workload_history"]["samples"], interval_ms=5.0
+    )
+    assert al_wh["all_aligned"] is True, al_wh["mismatches"]
+    for sess, tel_entry in zip(
+        payload["adaptive_reevaluation"]["vit_b_16"]["sessions"],
+        tel_bundle["adaptive_reevaluation"]["vit_b_16"],
+        strict=True,
+    ):
+        al_ad = audit_trial_telemetry_alignment(sess["trials"], tel_entry["samples"], interval_ms=5.0)
+        assert al_ad["all_aligned"] is True, al_ad["mismatches"]
 
     # 2. Formal report + Figures 16-20 render cleanly (standalone without external historical dir)
     report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_g")
@@ -332,8 +363,79 @@ baseline_stability:
     assert len(tel_g6["isolated_residency"]) == 8  # 2 blocks x 4 conditions
     assert all(len(entry["samples"]) >= 2 for entry in tel_g6["isolated_residency"])
 
+    # Verify Phase 2.2 full-array SHA-256 logits fingerprint and finalized telemetry alignment on every G6 run
+    for run, tel_entry in zip(g6_payload["process_runs"], tel_g6["isolated_residency"], strict=True):
+        assert run["logits_fingerprint_format"] == ARRAY_FINGERPRINT_FORMAT_V2
+        assert len(run["logits_fingerprint"]) == 64
+        assert run["logits_shape"] == [10, 10]
+        assert run["logits_dtype"] == "float32"
+        cls_info = classify_logits_fingerprint(run)
+        assert cls_info["is_full_array_sha256"] is True
+        assert cls_info["is_legacy_prefix"] is False
+        al = audit_trial_telemetry_alignment(run["trials"], tel_entry["samples"], interval_ms=5.0)
+        assert al["all_aligned"] is True, al["mismatches"]
+    # All 8 identical FP32 runs produce the exact same full-array SHA-256 digest
+    assert len({r["logits_fingerprint"] for r in g6_payload["process_runs"]}) == 1
+
     report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=tmp_path / "figs_g6")
     assert "## Experiment G6 —" in report_path.read_text(encoding="utf-8")
     fig_names = {p.name for p in figs}
     assert "fig21_isolated_residency_ablation.png" in fig_names
     assert "fig21_isolated_residency_ablation.svg" in fig_names
+
+
+def test_full_array_sha256_logits_fingerprint_sensitivity_and_legacy_classification() -> None:
+    """Verify full-array SHA-256 catches last-element, shape, dtype changes and classifies legacy 16-hex format."""
+    rng = np.random.default_rng(42)
+    arr = rng.standard_normal((250, 1000)).astype(np.float32)
+    fp_base = fingerprint_ndarray(arr)
+    assert len(fp_base) == 64
+    assert fp_base == fingerprint_ndarray(arr.copy())
+
+    # 1. Modifying ONLY the very last element (far beyond the old 32-byte / 8-float32 prefix) MUST alter digest
+    arr_last = arr.copy()
+    arr_last[-1, -1] += np.float32(1e-5)
+    assert fingerprint_ndarray(arr_last) != fp_base
+
+    # 2. Modifying a single interior element beyond byte 32 MUST alter digest
+    arr_mid = arr.copy()
+    arr_mid[125, 500] -= np.float32(1e-4)
+    assert fingerprint_ndarray(arr_mid) != fp_base
+
+    # 3. Shape change with identical flat bytes MUST alter digest
+    small = np.arange(6, dtype=np.float32)
+    assert fingerprint_ndarray(small.reshape(2, 3)) != fingerprint_ndarray(small.reshape(3, 2))
+
+    # 4. Dtype change with identical logical values MUST alter digest
+    assert fingerprint_ndarray(small.astype(np.float32)) != fingerprint_ndarray(small.astype(np.float64))
+
+    # 5. Non-contiguous view matches its C-contiguous materialization; big-endian matches little-endian
+    non_contig = arr[::2, ::3].T
+    assert not non_contig.flags["C_CONTIGUOUS"]
+    assert fingerprint_ndarray(non_contig) == fingerprint_ndarray(np.ascontiguousarray(non_contig))
+    assert fingerprint_ndarray(small.astype(">f4")) == fingerprint_ndarray(small.astype("<f4"))
+
+    # 6. Format classification explicitly separates v2 full-array vs. legacy 32-byte prefix
+    v2_info = classify_logits_fingerprint(
+        {"logits_fingerprint": fp_base, "logits_fingerprint_format": ARRAY_FINGERPRINT_FORMAT_V2}
+    )
+    assert v2_info["is_full_array_sha256"] is True
+    assert v2_info["format"] == ARRAY_FINGERPRINT_FORMAT_V2
+
+    legacy_info = classify_logits_fingerprint({"logits_fingerprint": "64204c9c6b73bb56"})
+    assert legacy_info["is_full_array_sha256"] is False
+    assert legacy_info["is_legacy_prefix"] is True
+    assert legacy_info["format"] == LEGACY_G6_LOGITS_FINGERPRINT_FORMAT
+    assert "first 32 raw bytes" in legacy_info["note"]
+
+    # Confirm historical G6 committed artifact retains untouched legacy fingerprint classified transparently
+    hist_g6 = REPO_ROOT / "results" / "baseline_stability_g6" / "exp_g6_isolated_residency.json"
+    if hist_g6.exists():
+        g6_hist_payload = json.loads(hist_g6.read_text(encoding="utf-8"))
+        for run in g6_hist_payload["process_runs"]:
+            info = classify_logits_fingerprint(run)
+            assert info["is_legacy_prefix"] is True
+            assert info["format"] == LEGACY_G6_LOGITS_FINGERPRINT_FORMAT
+            # Runtime full-array comparison still confirmed exact bitwise equality
+            assert run["parity_vs_r0"]["exact_bitwise_equal"] is True
+            assert run["parity_vs_r0"]["max_abs_logit_diff"] == pytest.approx(0.0)

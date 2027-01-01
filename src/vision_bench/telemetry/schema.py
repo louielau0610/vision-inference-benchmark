@@ -11,6 +11,9 @@ TELEMETRY_RESOLUTION_DISCLAIMER = (
     "per-CUDA-kernel state."
 )
 
+# Canonical trial-to-telemetry window alignment rule: closed interval [start_mono, end_mono].
+TELEMETRY_WINDOW_BOUNDARY = "closed_interval_monotonic_ts"
+
 
 @dataclass
 class FieldSupportStatus:
@@ -97,6 +100,7 @@ class TelemetryWindowSummary:
     host_ram_available_gb_min: float | None = None
     pstates_observed: list[str] = field(default_factory=list)
     clock_event_reasons_observed: list[str] = field(default_factory=list)
+    window_boundary: str = TELEMETRY_WINDOW_BOUNDARY
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
