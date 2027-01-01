@@ -14,12 +14,17 @@ from vision_bench.benchmarks.exp_b_precision import run_experiment_b
 from vision_bench.benchmarks.exp_c_regions import run_experiment_c
 from vision_bench.benchmarks.exp_d_backends import run_experiment_d
 from vision_bench.config import SuiteConfig
-from vision_bench.env_info import EnvironmentReport, collect_environment_info
+from vision_bench.env_info import (
+    EnvironmentReport,
+    collect_environment_info,
+    probe_output_dir_writability,
+)
 from vision_bench.io_utils import write_json_canonical
 from vision_bench.logging_utils import get_logger
 from vision_bench.metrics.timing import resolve_device
 from vision_bench.profiling.profiler import run_experiment_e
 from vision_bench.provenance import (
+    assert_not_protected_historical_dir,
     begin_experiment_run,
     finalize_experiment_run,
 )
@@ -67,6 +72,7 @@ def _execute_tracked_experiment(
     json_filename: str,
     csv_filename: str | None,
     device_str: str,
+    requested_device: str | None = None,
     seed: int,
     env: EnvironmentReport,
     resolved_config: dict[str, Any],
@@ -83,6 +89,7 @@ def _execute_tracked_experiment(
         suite_name=suite_name,
         experiment_name=experiment_name,
         device=device_str,
+        requested_device=requested_device,
         seed=seed,
         env=env,
         resolved_config=resolved_config,
@@ -100,6 +107,7 @@ def _execute_tracked_experiment(
             "git_commit": prov.git_commit,
             "git_dirty": prov.git_dirty,
             "timestamp_utc": prov.timestamp_utc,
+            "deployment_context": prov.deployment_context,
         }
 
         artifacts: list[tuple[str, Path, Path | None]] = []
@@ -149,13 +157,18 @@ def run_benchmark_suite(
     output_dir = Path(cfg.output_dir)
     data_dir = Path(cfg.data_dir)
     cache_dir = Path(cfg.cache_dir)
+
+    assert_not_protected_historical_dir(output_dir)
+    device = resolve_device(cfg.device)
+    writable, w_detail = probe_output_dir_writability(output_dir)
+    if not writable:
+        raise PermissionError(f"Output directory is not writable: {w_detail}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    device = resolve_device(cfg.device)
     from vision_bench.metrics.timing import configure_tf32
 
     configure_tf32(cfg.allow_tf32)
-    env_report = collect_environment_info()
+    env_report = collect_environment_info(work_dir=output_dir)
 
     # Preserve top-level environment.json only if none exists yet; per-run snapshots live in runs/<run_id>/
     top_env = output_dir / "environment.json"
@@ -200,6 +213,7 @@ def run_benchmark_suite(
             json_filename="exp_a_batch_scaling.json",
             csv_filename="exp_a_batch_scaling.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -236,6 +250,7 @@ def run_benchmark_suite(
             json_filename="exp_b_precision_reliability.json",
             csv_filename="exp_b_precision_reliability.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -270,6 +285,7 @@ def run_benchmark_suite(
             json_filename="exp_c_region_batching.json",
             csv_filename="exp_c_region_batching.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -305,6 +321,7 @@ def run_benchmark_suite(
             json_filename="exp_d_backend_comparison.json",
             csv_filename="exp_d_backend_comparison.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -339,6 +356,7 @@ def run_benchmark_suite(
             json_filename="exp_e_profiling.json",
             csv_filename="exp_e_profiling.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -376,6 +394,7 @@ def run_benchmark_suite(
             json_filename="exp_f_adaptive_precision.json",
             csv_filename="exp_f_adaptive_precision.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -413,6 +432,7 @@ def run_benchmark_suite(
             json_filename="exp_f2_region_workload.json",
             csv_filename="exp_f2_region_workload.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -553,6 +573,7 @@ def run_benchmark_suite(
             json_filename="exp_g6_isolated_residency.json",
             csv_filename="exp_g6_isolated_residency.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={
@@ -769,6 +790,7 @@ def run_benchmark_suite(
             json_filename="exp_g_baseline_stability.json",
             csv_filename="exp_g_baseline_stability.csv",
             device_str=str(device),
+            requested_device=cfg.device,
             seed=cfg.seed,
             env=env_report,
             resolved_config={

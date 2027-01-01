@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import hashlib
 import json
+import os
 import re
 import sys
 import uuid
@@ -38,6 +39,35 @@ LEGACY_16HEX_RE = re.compile(r"^[0-9a-fA-F]{16}$")
 
 ARRAY_FINGERPRINT_FORMAT_V2 = "sha256_dtype_shape_c_contiguous_v2"
 LEGACY_G6_LOGITS_FINGERPRINT_FORMAT = "legacy_prefix_32bytes_sha256_16hex_v1"
+PROTECTED_HISTORICAL_SUBDIRS: tuple[str, ...] = (
+    "full_gpu",
+    "baseline_stability",
+    "baseline_stability_g6",
+)
+
+
+def assert_not_protected_historical_dir(
+    output_dir: Path,
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    """Refuse accidental writes into published historical benchmark suites unless explicitly allowed."""
+    if os.environ.get("VISION_BENCH_ALLOW_HISTORICAL_WRITE") == "1":
+        return
+    root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
+    try:
+        resolved_out = output_dir.resolve()
+    except OSError:
+        resolved_out = output_dir.absolute()
+
+    for subdir in PROTECTED_HISTORICAL_SUBDIRS:
+        protected = (root / "results" / subdir).resolve()
+        if resolved_out == protected or protected in resolved_out.parents:
+            raise PermissionError(
+                f"Refusing to write into protected historical results directory '{output_dir}' "
+                f"(matches '{protected}'). Use an isolated output directory (e.g. results/custom_run) "
+                "or set VISION_BENCH_ALLOW_HISTORICAL_WRITE=1 only for intentional archival updates."
+            )
 
 
 def utc_now_iso() -> str:
@@ -252,6 +282,7 @@ class RunProvenance:
     resolved_config: dict[str, Any] = field(default_factory=dict)
     hardware_summary: dict[str, Any] = field(default_factory=dict)
     software_summary: dict[str, Any] = field(default_factory=dict)
+    deployment_context: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
     error_message: str | None = None
     notes: str = ""
@@ -308,9 +339,59 @@ def _summarize_env(env: EnvironmentReport) -> tuple[dict[str, Any], dict[str, An
         "cudnn_version": env.cudnn_version,
         "nvidia_driver_version": env.nvidia_driver_version,
         "onnxruntime_version": env.onnxruntime_version,
+        "onnxruntime_package": getattr(env, "onnxruntime_package", None),
+        "onnxruntime_providers": list(getattr(env, "onnxruntime_providers", []) or []),
+        "nvml_version": getattr(env, "nvml_version", None),
         "tensorrt_version": env.tensorrt_version,
     }
     return hw, sw
+
+
+def _build_deployment_context(
+    env: EnvironmentReport,
+    *,
+    requested_device: str | None,
+    effective_device: str,
+    resolved_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Build cleanly separated build-time vs runtime provenance context (zero secrets/tokens)."""
+    bm = dict(getattr(env, "build_metadata", {}) or {})
+    crt = dict(getattr(env, "container_runtime", {}) or {})
+    pkgs = dict(getattr(env, "resolved_packages", {}) or {})
+
+    req_backends: list[str] = []
+    for section in resolved_config.values():
+        if isinstance(section, dict) and isinstance(section.get("backends"), list):
+            req_backends.extend(str(b) for b in section["backends"])
+    if not req_backends:
+        req_backends = ["pytorch_eager"]
+
+    return {
+        "build_metadata": {
+            "available": bool(bm.get("available", False)),
+            "image_tag": bm.get("image_tag") or "unavailable",
+            "image_variant": bm.get("image_variant") or "unavailable",
+            "base_image": bm.get("base_image") or "unavailable",
+            "constraints_file": bm.get("constraints_file") or "unavailable",
+            "constraints_sha256": bm.get("constraints_sha256") or "unavailable",
+            "build_date_utc": bm.get("build_date_utc") or "unavailable",
+            "source_git_commit": bm.get("source_git_commit"),
+            "source_git_dirty": bm.get("source_git_dirty"),
+            "source_git_branch": bm.get("source_git_branch"),
+        },
+        "runtime_metadata": {
+            "in_container": bool(crt.get("in_container", False)),
+            "container_runtime": crt.get("runtime_indicator", "unknown"),
+            "uid": crt.get("uid"),
+            "gid": crt.get("gid"),
+            "non_root": crt.get("non_root"),
+            "requested_device": requested_device or effective_device,
+            "effective_device": effective_device,
+            "requested_backends": sorted(set(req_backends)),
+            "effective_backends": [],
+            "resolved_packages": pkgs,
+        },
+    }
 
 
 def load_suite_manifest(output_dir: Path) -> dict[str, Any]:
@@ -373,6 +454,8 @@ def begin_experiment_run(
     models: list[str],
     dataset: str,
     precision_modes: list[str],
+    *,
+    requested_device: str | None = None,
 ) -> tuple[RunProvenance, Path]:
     """Create an isolated run directory, write initial 'running' provenance, and register it."""
     run_id = generate_run_id(experiment_name)
@@ -385,6 +468,12 @@ def begin_experiment_run(
     write_json_canonical(cfg_path, resolved_config)
 
     hw, sw = _summarize_env(env)
+    deploy_ctx = _build_deployment_context(
+        env,
+        requested_device=requested_device,
+        effective_device=device,
+        resolved_config=resolved_config,
+    )
     prov = RunProvenance(
         schema_version=PROVENANCE_SCHEMA_VERSION,
         run_id=run_id,
@@ -406,6 +495,7 @@ def begin_experiment_run(
         resolved_config=resolved_config,
         hardware_summary=hw,
         software_summary=sw,
+        deployment_context=deploy_ctx,
         artifacts=[
             ArtifactRecord(
                 role="environment",
@@ -473,6 +563,27 @@ def finalize_experiment_run(
                     weights[mm["name"]] = mm["weights_version"]
             if weights:
                 prov.weights_versions = weights
+
+            # Record effective backends actually executed by the experiment payload
+            eff_backends: set[str] = set()
+            for rec in payload.get("records", []):
+                if not isinstance(rec, dict):
+                    continue
+                b_name = rec.get("backend")
+                if b_name and rec.get("status", "ok") == "ok":
+                    eff_p = (
+                        rec.get("actual_provider")
+                        or rec.get("effective_provider")
+                        or rec.get("actual_backend")
+                    )
+                    eff_backends.add(f"{b_name}({eff_p})" if eff_p else str(b_name))
+            if not eff_backends:
+                eff_backends.add("pytorch_eager")
+            if isinstance(prov.deployment_context, dict):
+                rt_meta = prov.deployment_context.setdefault("runtime_metadata", {})
+                rt_meta["effective_backends"] = sorted(eff_backends)
+                if "device" in payload and payload["device"]:
+                    rt_meta["effective_device"] = str(payload["device"])
 
         for role, top_path, run_copy in artifact_paths:
             if top_path.exists():
