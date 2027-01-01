@@ -157,33 +157,56 @@ def slice_telemetry_window(
     )
 
 
+class _CollectorSession:
+    """Isolated per-start capture state so a timed-out zombie thread cannot pollute later runs."""
+
+    def __init__(self, session_id: int, backend: TelemetryBackend, start_mono: float) -> None:
+        self.session_id = session_id
+        self.backend = backend
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.samples: list[TelemetrySample] = []
+        self.errors: list[str] = []
+        self.start_mono: float = start_mono
+        self.end_mono: float = start_mono
+        self.stop_status: str = "running"
+        self.stop_timed_out: bool = False
+        self.finalized_cleanly: bool = False
+        self.abandon_late_samples: bool = False
+        self.discarded_late_samples: int = 0
+        self.close_requested: bool = False
+        self.thread_exited: bool = False
+        self.backend_closed: bool = False
+
+
 class TelemetryCollector:
     """Thread-based read-only background telemetry sampler aligned by monotonic timestamps.
 
     Supports repeated start()/stop() cycles within a single process, context-manager usage,
-    and guaranteed resource cleanup on abnormal termination.
+    timeout-safe backend teardown without concurrent close races, and guaranteed cleanup.
     """
 
     def __init__(
         self,
         backend: TelemetryBackend,
         interval_ms: float = 100.0,
+        *,
+        stop_timeout_s: float | None = None,
     ) -> None:
         if interval_ms <= 0:
             raise ValueError(f"interval_ms must be > 0, got {interval_ms}")
+        if stop_timeout_s is not None and stop_timeout_s <= 0:
+            raise ValueError(f"stop_timeout_s must be > 0, got {stop_timeout_s}")
         self.backend = backend
         self.interval_ms = float(interval_ms)
         self._interval_s = self.interval_ms / 1000.0
+        self.stop_timeout_s: float | None = float(stop_timeout_s) if stop_timeout_s is not None else None
 
-        self._lock = threading.Lock()
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._session_counter = 0
+        self._session: _CollectorSession | None = None
+        self._dangling_session: _CollectorSession | None = None
         self._running = False
-
-        self._samples: list[TelemetrySample] = []
-        self._errors: list[str] = []
-        self._start_mono: float = 0.0
-        self._end_mono: float = 0.0
         self._atexit_registered = False
 
     @property
@@ -191,9 +214,25 @@ class TelemetryCollector:
         return self._running
 
     @property
+    def stop_timed_out(self) -> bool:
+        return bool(self._session is not None and self._session.stop_timed_out)
+
+    @property
+    def can_finalize(self) -> bool:
+        return bool(
+            not self._running
+            and self._session is not None
+            and self._session.finalized_cleanly
+            and not self._session.stop_timed_out
+        )
+
+    @property
     def samples(self) -> list[TelemetrySample]:
-        with self._lock:
-            return list(self._samples)
+        sess = self._session
+        if sess is None:
+            return []
+        with sess.lock:
+            return list(sess.samples)
 
     def _atexit_cleanup(self) -> None:
         try:
@@ -202,19 +241,40 @@ class TelemetryCollector:
         except Exception:
             pass
 
+    def _close_session_backend_once(self, session: _CollectorSession) -> None:
+        should_close = False
+        with session.lock:
+            if not session.backend_closed:
+                session.backend_closed = True
+                should_close = True
+        if should_close:
+            session.backend.close()
+
     def start(self) -> None:
-        """Start background sampling (resets sample buffer for this session)."""
+        """Start background sampling with isolated per-session state."""
         if self._running:
             raise RuntimeError("TelemetryCollector is already running. Call stop() first.")
 
-        with self._lock:
-            self._samples = []
-            self._errors = []
+        # Refuse to reopen shared backend if a previously timed-out thread is still alive on it
+        if self._dangling_session is not None:
+            old = self._dangling_session
+            if old.thread is not None and old.thread.is_alive():
+                raise RuntimeError(
+                    "Cannot start TelemetryCollector while a previous timed-out polling thread "
+                    "is still alive on the shared backend."
+                )
+            with contextlib.suppress(Exception):
+                self._close_session_backend_once(old)
+            self._dangling_session = None
 
-        self._stop_event.clear()
         self.backend.open(interval_ms=self.interval_ms)
-        self._start_mono = time.perf_counter()
-        self._end_mono = self._start_mono
+        self._session_counter += 1
+        session = _CollectorSession(
+            session_id=self._session_counter,
+            backend=self.backend,
+            start_mono=time.perf_counter(),
+        )
+        self._session = session
         self._running = True
 
         if not self._atexit_registered:
@@ -222,56 +282,123 @@ class TelemetryCollector:
             self._atexit_registered = True
 
         # Take an immediate initial sample synchronously so t0 is always covered
-        self._poll_once()
+        self._poll_once(session)
 
-        self._thread = threading.Thread(
+        thread = threading.Thread(
             target=self._loop,
-            name=f"vision_bench_telemetry_{self.backend.name}",
+            args=(session,),
+            name=f"vision_bench_telemetry_{self.backend.name}_s{session.session_id}",
             daemon=True,
         )
-        self._thread.start()
+        session.thread = thread
+        thread.start()
 
-    def _poll_once(self) -> None:
+    def _poll_once(self, session: _CollectorSession) -> None:
         try:
-            sample = self.backend.poll()
-            with self._lock:
-                self._samples.append(sample)
+            sample = session.backend.poll()
+            with session.lock:
+                if session.abandon_late_samples:
+                    session.discarded_late_samples += 1
+                else:
+                    session.samples.append(sample)
         except Exception as exc:
             msg = f"{type(exc).__name__}: {exc}"
-            with self._lock:
-                self._errors.append(msg)
+            with session.lock:
+                if not session.abandon_late_samples:
+                    session.errors.append(msg)
             logger.debug("Telemetry poll error (non-fatal): %s", msg)
 
-    def _loop(self) -> None:
-        next_tick = time.perf_counter() + self._interval_s
-        while not self._stop_event.is_set():
-            wait_s = next_tick - time.perf_counter()
-            if wait_s > 0:
-                if self._stop_event.wait(timeout=wait_s):
+    def _loop(self, session: _CollectorSession) -> None:
+        try:
+            next_tick = time.perf_counter() + self._interval_s
+            while not session.stop_event.is_set():
+                wait_s = next_tick - time.perf_counter()
+                if wait_s > 0:
+                    if session.stop_event.wait(timeout=wait_s):
+                        break
+                else:
+                    # If a poll overran, resync cleanly without tight spin
+                    next_tick = time.perf_counter()
+                if session.stop_event.is_set():
                     break
-            else:
-                # If a poll overran, resync cleanly without tight spin
-                next_tick = time.perf_counter()
-            self._poll_once()
-            next_tick += self._interval_s
+                self._poll_once(session)
+                next_tick += self._interval_s
+        finally:
+            should_close = False
+            with session.lock:
+                session.thread_exited = True
+                if session.close_requested and not session.backend_closed:
+                    session.backend_closed = True
+                    should_close = True
+            if should_close:
+                with contextlib.suppress(Exception):
+                    session.backend.close()
 
-    def stop(self) -> TelemetrySessionSummary:
-        """Stop background sampling, release backend resources, and return session summary."""
-        if self._running:
-            self._stop_event.set()
-            thread = self._thread
-            self._thread = None
+    def stop(self, *, timeout_s: float | None = None) -> TelemetrySessionSummary:
+        """Stop background sampling safely without concurrent close races on join timeout."""
+        if timeout_s is not None and timeout_s <= 0:
+            raise ValueError(f"timeout_s must be > 0, got {timeout_s}")
+        eff_timeout = (
+            float(timeout_s)
+            if timeout_s is not None
+            else (self.stop_timeout_s if self.stop_timeout_s is not None else max(2.0, self._interval_s * 5.0))
+        )
+
+        if self._running and self._session is not None:
+            session = self._session
+            session.stop_event.set()
+            thread = session.thread
             if thread is not None and thread.is_alive():
-                thread.join(timeout=max(2.0, self._interval_s * 5.0))
-            # Capture one final boundary sample before closing backend
-            self._poll_once()
-            self._end_mono = time.perf_counter()
-            try:
-                self.backend.close()
-            finally:
+                thread.join(timeout=eff_timeout)
+
+            still_alive = bool(thread is not None and thread.is_alive())
+            if still_alive:
+                # Thread is still inside backend.poll(): NEVER poll again and NEVER concurrently close backend.
+                # Hand off single-owner backend.close() atomically to the thread's finally block.
+                should_close_now = False
+                timeout_msg = (
+                    f"TelemetryStopTimeout: background polling thread did not exit within {eff_timeout:.3f}s; "
+                    "skipped final boundary sample and deferred backend close until thread unwinds; "
+                    "collected telemetry data is incomplete and cannot be finalized."
+                )
+                with session.lock:
+                    session.stop_timed_out = True
+                    session.stop_status = "stop_timeout_thread_alive"
+                    session.finalized_cleanly = False
+                    session.abandon_late_samples = True
+                    session.close_requested = True
+                    session.end_mono = time.perf_counter()
+                    session.errors.append(timeout_msg)
+                    if session.thread_exited and not session.backend_closed:
+                        session.backend_closed = True
+                        should_close_now = True
+                if should_close_now:
+                    with contextlib.suppress(Exception):
+                        session.backend.close()
+                self._dangling_session = session
                 self._running = False
+                logger.warning("%s", timeout_msg)
+            else:
+                # Thread has completely exited: safe to capture final boundary sample and close backend.
+                try:
+                    self._poll_once(session)
+                    session.end_mono = time.perf_counter()
+                    self._close_session_backend_once(session)
+                finally:
+                    with session.lock:
+                        session.stop_timed_out = False
+                        session.stop_status = "stopped_clean"
+                        session.finalized_cleanly = True
+                    self._running = False
+        elif self._session is not None:
+            session = self._session
+            if session.thread is None or not session.thread.is_alive():
+                with contextlib.suppress(Exception):
+                    self._close_session_backend_once(session)
+                if self._dangling_session is session:
+                    self._dangling_session = None
         else:
-            # Idempotent cleanup if called after failed start or twice
+            # Idempotent cleanup if called before start or after failed open
             with contextlib.suppress(Exception):
                 self.backend.close()
         return self.summarize_session()
@@ -284,12 +411,42 @@ class TelemetryCollector:
         self.stop()
 
     def summarize_session(self) -> TelemetrySessionSummary:
-        """Compute achieved sampling rate, interval distribution, gaps, and field support matrix."""
-        with self._lock:
-            samples = list(self._samples)
-            errors = list(self._errors)
+        """Compute achieved sampling rate, interval distribution, gaps, stop status, and field support matrix."""
+        sess = self._session
+        if sess is None:
+            field_support = {k: v.to_dict() for k, v in sorted(self.backend.field_support.items())}
+            return TelemetrySessionSummary(
+                backend_name=self.backend.name,
+                device_index=self.backend.device_index,
+                gpu_uuid=None,
+                device_name=None,
+                requested_interval_ms=self.interval_ms,
+                start_mono=0.0,
+                end_mono=0.0,
+                duration_s=0.0,
+                num_samples=0,
+                effective_hz=0.0,
+                mean_interval_ms=None,
+                p95_interval_ms=None,
+                max_gap_ms=None,
+                gap_count_gt_2x=0,
+                errors_recorded=[],
+                field_support=field_support,
+                stop_status="not_started",
+                stop_timed_out=False,
+                data_complete=False,
+            )
 
-        duration_s = max(0.0, self._end_mono - self._start_mono)
+        with sess.lock:
+            samples = list(sess.samples)
+            errors = list(sess.errors)
+            start_mono = sess.start_mono
+            end_mono = time.perf_counter() if self._running else sess.end_mono
+            stop_status = sess.stop_status
+            stop_timed_out = sess.stop_timed_out
+            data_complete = bool(sess.finalized_cleanly and not sess.stop_timed_out and not self._running)
+
+        duration_s = max(0.0, end_mono - start_mono)
         n = len(samples)
         effective_hz = (n / duration_s) if duration_s > 1e-9 else 0.0
 
@@ -315,8 +472,8 @@ class TelemetryCollector:
             gpu_uuid=gpu_uuid,
             device_name=device_name,
             requested_interval_ms=self.interval_ms,
-            start_mono=self._start_mono,
-            end_mono=self._end_mono,
+            start_mono=start_mono,
+            end_mono=end_mono,
             duration_s=duration_s,
             num_samples=n,
             effective_hz=effective_hz,
@@ -326,6 +483,9 @@ class TelemetryCollector:
             gap_count_gt_2x=gap_gt_2x,
             errors_recorded=errors,
             field_support=field_support,
+            stop_status=stop_status,
+            stop_timed_out=stop_timed_out,
+            data_complete=data_complete,
         )
 
     def slice_window(
@@ -341,9 +501,7 @@ class TelemetryCollector:
         For authoritative post-run trial records, call `stop()` followed by
         `finalize_trial_windows()` so in-flight background polls cannot be missed.
         """
-        with self._lock:
-            all_samples = list(self._samples)
-
+        all_samples = self.samples
         return slice_telemetry_window(
             all_samples,
             start_mono,
@@ -360,12 +518,20 @@ class TelemetryCollector:
     ) -> list[dict[str, Any]]:
         """Recompute all trial telemetry summaries from the immutable post-stop sample set.
 
-        Must be called only after `stop()` has joined the background polling thread so that
-        every sample whose timestamp falls within `[start_mono, end_mono]` is already flushed.
+        Must be called only after `stop()` has cleanly joined the background polling thread.
+        Refuses finalization while running OR after a stop timeout where the background thread
+        remained alive and data is incomplete.
         """
         if self._running:
             raise RuntimeError(
                 "TelemetryCollector must be stopped before finalizing trial windows; call stop() first."
+            )
+        if self._session is None:
+            raise RuntimeError("TelemetryCollector has no completed session to finalize.")
+        if self._session.stop_timed_out or not self._session.finalized_cleanly:
+            raise RuntimeError(
+                "Cannot finalize trial telemetry windows: telemetry collector stop timed out "
+                "while background thread remained alive (collected data is incomplete)."
             )
 
         final_samples = tuple(self.samples)
@@ -512,6 +678,9 @@ def audit_telemetry_completeness(
             mean_temporal_span_coverage_ratio=None,
             nearest_fallback_usage_count=0,
             unavailable_hardware_fields={"telemetry": "disabled_or_unavailable"},
+            stop_status="disabled_or_unavailable",
+            stop_timed_out=False,
+            data_complete=False,
         )
 
     s_dict = session_summary if isinstance(session_summary, dict) else session_summary.to_dict()
@@ -526,6 +695,12 @@ def audit_telemetry_completeness(
     for fname, finfo in sorted((s_dict.get("field_support") or {}).items()):
         if isinstance(finfo, dict) and not finfo.get("supported", True):
             unavailable[fname] = str(finfo.get("reason") or finfo.get("status") or "unsupported")
+
+    stop_timed_out = bool(s_dict.get("stop_timed_out", False))
+    stop_status = str(s_dict.get("stop_status", "stopped_clean"))
+    data_complete = bool(s_dict.get("data_complete", not stop_timed_out))
+    if stop_timed_out:
+        unavailable["collector_stop"] = "stop_timeout_thread_alive_data_incomplete"
 
     wins = [w if isinstance(w, dict) else w.to_dict() for w in (window_summaries or []) if w is not None]
     if wins:
@@ -561,4 +736,7 @@ def audit_telemetry_completeness(
         mean_temporal_span_coverage_ratio=mean_span_ratio,
         nearest_fallback_usage_count=fb_cnt,
         unavailable_hardware_fields=unavailable,
+        stop_status=stop_status,
+        stop_timed_out=stop_timed_out,
+        data_complete=data_complete,
     )

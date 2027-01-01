@@ -120,6 +120,9 @@ class TelemetryCompletenessAudit:
     mean_temporal_span_coverage_ratio: float | None
     nearest_fallback_usage_count: int
     unavailable_hardware_fields: dict[str, str]
+    stop_status: str = "stopped_clean"
+    stop_timed_out: bool = False
+    data_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -146,6 +149,9 @@ class TelemetrySessionSummary:
     errors_recorded: list[str]
     field_support: dict[str, dict[str, Any]]
     resolution_disclaimer: str = TELEMETRY_RESOLUTION_DISCLAIMER
+    stop_status: str = "stopped_clean"
+    stop_timed_out: bool = False
+    data_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -491,13 +491,25 @@ def _finalize_telemetry(
     trials: list[dict[str, Any]],
     collector: TelemetryCollector | None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """Stop collector first, then recompute every trial window from immutable post-stop samples."""
+    """Stop collector first, then recompute trial windows only when stop completed cleanly."""
     if collector is None:
         for tr in trials:
             tr.setdefault("telemetry", None)
         return None, []
-    summary = collector.stop().to_dict()
-    collector.finalize_trial_windows(trials)
+    summary_obj = collector.stop()
+    summary = summary_obj.to_dict()
+    if summary_obj.stop_timed_out or not collector.can_finalize:
+        logger.warning(
+            "Skipping trial telemetry finalization because collector stop did not complete cleanly (%s).",
+            summary_obj.stop_status,
+        )
+        for tr in trials:
+            tel = tr.get("telemetry")
+            if isinstance(tel, dict):
+                tel["coverage_ok"] = False
+                tel["coverage_quality"] = "incomplete_stop_timeout"
+    else:
+        collector.finalize_trial_windows(trials)
     samples = [s.to_dict() for s in collector.samples]
     return summary, samples
 
@@ -842,6 +854,7 @@ def _run_adaptive_reeval_session_inprocess(
         "batch_size": batch_size,
         "low_precision": low_precision,
         "margin_threshold": margin_threshold,
+        "expected_trials_per_session": int(num_trials),
         "tf32_state": tf32_state,
         "timing_subset_fingerprint": subset["timing_subset_fingerprint"],
         "reliability_250": reliability_250,
@@ -1438,11 +1451,16 @@ def _aggregate_adaptive_reevaluation(
     batch_size: int,
     low_precision: str,
     margin_threshold: float,
+    expected_num_sessions: int | None = None,
+    expected_trials_per_session: int | None = None,
+    require_strict_fp32: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Validate cross-session comparability and aggregate controlled adaptive re-evaluation.
 
-    Strictly separates configuration/pairing comparability (`comparability_valid`) from
+    Enforces strict FP32 protocol (`tf32_matmul_allowed == False` and `tf32_cudnn_allowed == False`),
+    exact expected session count, and exact per-policy `range(expected_trials_per_session)` coverage
+    while strictly separating configuration/pairing comparability (`comparability_valid`) from
     observed reliability consistency (`reliability_consistency`). When `comparability_valid`
     is False, pooled policy summaries, speedups, confidence intervals, and paired statistics
     are suppressed (`None`) and forbidden from being emitted as valid formal results.
@@ -1453,6 +1471,9 @@ def _aggregate_adaptive_reevaluation(
         expected_batch_size=batch_size,
         expected_low_precision=low_precision,
         expected_margin_threshold=margin_threshold,
+        expected_num_sessions=expected_num_sessions,
+        expected_trials_per_session=expected_trials_per_session,
+        require_strict_fp32=require_strict_fp32,
     )
     comparability_valid = bool(comp_audit["comparability_valid"])
     rel_consistency = comp_audit["reliability_consistency"]
@@ -1492,6 +1513,8 @@ def _aggregate_adaptive_reevaluation(
         "low_precision": low_precision,
         "margin_threshold": margin_threshold,
         "num_sessions": len(rm_sessions),
+        "expected_num_sessions": expected_num_sessions,
+        "expected_trials_per_session": expected_trials_per_session,
         "timing_subset_fingerprint": first_valid_fp,
         "per_session_fingerprints": per_sess_fp,
         "per_session_tf32_state": per_sess_tf32,
@@ -1942,6 +1965,9 @@ def run_experiment_g(
                 batch_size=cfg.primary_batch_size,
                 low_precision=cfg.adaptive_low_precision,
                 margin_threshold=cfg.adaptive_margin_threshold,
+                expected_num_sessions=cfg.num_sessions,
+                expected_trials_per_session=cfg.trials_per_session,
+                require_strict_fp32=True,
                 seed=seed,
             )
 
