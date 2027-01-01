@@ -1,0 +1,68 @@
+# Docker Compose configuration for reproducible CPU and NVIDIA CUDA runs.
+#
+# Usage:
+#   docker compose run --rm bench-cpu doctor
+#   docker compose run --rm bench-cpu run --config configs/docker_cpu_smoke.yaml --output-dir /workspace/outputs/cpu_smoke
+#   docker compose --profile gpu run --rm bench-gpu doctor --require-cuda --require-onnx-cuda --require-telemetry
+
+services:
+  bench-cpu:
+    image: ${IMAGE_TAG:-vision-inference-benchmark:cpu}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cpu
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        GIT_DIRTY: ${GIT_DIRTY:-unknown}
+        GIT_BRANCH: ${GIT_BRANCH:-unknown}
+        IMAGE_TAG: ${IMAGE_TAG:-vision-inference-benchmark:cpu}
+        BUILD_DATE_UTC: ${BUILD_DATE_UTC:-unknown}
+    init: true
+    user: "${BENCH_UID:-1000}:${BENCH_GID:-1000}"
+    network_mode: "none"
+    environment:
+      MPLBACKEND: Agg
+      MPLCONFIGDIR: /tmp/matplotlib
+      XDG_CACHE_HOME: /tmp/cache
+      TORCH_HOME: /tmp/torch
+      HOME: /tmp/bench-home
+    volumes:
+      - ${OUTPUT_DIR:-./outputs}:/workspace/outputs
+      - ${DATA_DIR:-./data}:/workspace/data
+      - ${CACHE_DIR:-./cache}:/workspace/cache
+      - ./results:/workspace/historical_results:ro
+
+  bench-gpu:
+    profiles: ["gpu"]
+    image: ${GPU_IMAGE_TAG:-vision-inference-benchmark:cuda}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cuda
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        GIT_DIRTY: ${GIT_DIRTY:-unknown}
+        GIT_BRANCH: ${GIT_BRANCH:-unknown}
+        IMAGE_TAG: ${GPU_IMAGE_TAG:-vision-inference-benchmark:cuda}
+        BUILD_DATE_UTC: ${BUILD_DATE_UTC:-unknown}
+    init: true
+    user: "${BENCH_UID:-10001}:${BENCH_GID:-10001}"
+    environment:
+      MPLBACKEND: Agg
+      MPLCONFIGDIR: /tmp/matplotlib
+      XDG_CACHE_HOME: /tmp/cache
+      TORCH_HOME: /tmp/torch
+      HOME: /tmp/bench-home
+    volumes:
+      - ${OUTPUT_DIR:-./outputs}:/workspace/outputs
+      - ${DATA_DIR:-./data}:/workspace/data
+      - ${CACHE_DIR:-./cache}:/workspace/cache
+      - ./results:/workspace/historical_results:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
