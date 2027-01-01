@@ -472,7 +472,11 @@ def probe_onnxruntime_cuda() -> tuple[bool, str, dict[str, Any]]:
         )
         model_bytes = model.SerializeToString()
 
-        sess = ort.InferenceSession(model_bytes, providers=["CUDAExecutionProvider"])
+        # Disable both graph partitioning onto CPU and Python's automatic EP retry.
+        options = ort.SessionOptions()
+        options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
+        sess = ort.InferenceSession(model_bytes, sess_options=options, providers=["CUDAExecutionProvider"])
+        sess.disable_fallback()
         active = list(sess.get_providers())
         if "CUDAExecutionProvider" not in active:
             return (
@@ -482,6 +486,13 @@ def probe_onnxruntime_cuda() -> tuple[bool, str, dict[str, Any]]:
             )
         inp = np.array([[1.0, -2.0, 3.5, -0.5]], dtype=np.float32)
         out = sess.run(["y"], {"x": inp})[0]
+        active = list(sess.get_providers())
+        if not active or active[0] != "CUDAExecutionProvider":
+            return (
+                False,
+                f"ONNX Runtime lost CUDAExecutionProvider during execution (active: {active})",
+                {"available_providers": avail, "active_providers": active},
+            )
         expected = np.array([[1.0, 0.0, 3.5, 0.0]], dtype=np.float32)
         if not np.allclose(out, expected):
             return (

@@ -50,7 +50,7 @@ def _verify_experiment_json(
 
     # Check actual device
     dev_observed = payload.get("device")
-    if dev_observed is None and records:
+    if dev_observed is None and isinstance(records[0], dict):
         dev_observed = records[0].get("device")
     info["device"] = dev_observed
     if expected_device is not None and dev_observed is not None and not str(dev_observed).startswith(expected_device):
@@ -59,6 +59,11 @@ def _verify_experiment_json(
         )
 
     # Validate individual records (model, latency, throughput, trial count, backend status)
+    trial_fields = {
+        "exp_a_batch_scaling": ("raw_trial_means_ms", "raw_trial_ips"),
+        "exp_c_region_batching": ("raw_trial_total_ms", "raw_trial_rps"),
+        "exp_d_backend_comparison": ("raw_trial_means_ms", "raw_trial_ips"),
+    }.get(exp_name)
     ok_records = 0
     ok_backends: set[str] = set()
     for idx, rec in enumerate(records):
@@ -75,9 +80,16 @@ def _verify_experiment_json(
             continue
         ok_records += 1
 
-        if expected_model is not None and "model" in rec and rec["model"] != expected_model:
+        if expected_device is not None:
+            device = rec.get("device")
+            if device != expected_device and not (
+                expected_device == "cuda" and isinstance(device, str)
+                and device.startswith("cuda:") and device[5:].isdigit()
+            ):
+                errors.append(f"{exp_name}: records[{idx}] device mismatch (expected '{expected_device}', got {device!r})")
+        if expected_model is not None and rec.get("model") != expected_model:
             errors.append(
-                f"{exp_name}: records[{idx}] model mismatch (expected '{expected_model}', got '{rec['model']}')"
+                f"{exp_name}: records[{idx}] model mismatch (expected '{expected_model}', got {rec.get('model')!r})"
             )
 
         # Verify finite positive latency and throughput metrics across Exp A / C / D / E / F / G schemas
@@ -108,7 +120,14 @@ def _verify_experiment_json(
         if not any(_is_positive_finite(v) for v in tput_candidates):
             errors.append(f"{exp_name}: records[{idx}] has no finite positive throughput measurement")
 
-        # Verify trial count matches expected_min_trials when raw trials are recorded
+        # Both raw series must be present and refer to the same trials.
+        if trial_fields:
+            latency, throughput = (rec.get(key) for key in trial_fields)
+            if not isinstance(latency, list) or not isinstance(throughput, list):
+                errors.append(f"{exp_name}: records[{idx}] missing raw trial series {trial_fields}")
+            elif len(latency) != len(throughput) or rec.get("num_trials", len(latency)) != len(latency):
+                errors.append(f"{exp_name}: records[{idx}] inconsistent trial counts")
+
         for raw_key in ("raw_trial_means_ms", "raw_trial_total_ms", "raw_trial_ips", "raw_trial_rps"):
             raw_vals = rec.get(raw_key)
             if isinstance(raw_vals, list):

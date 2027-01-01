@@ -615,3 +615,55 @@ def test_protected_historical_subdir_guard_does_not_create_directory(monkeypatch
     with pytest.raises(PermissionError, match="protected historical"):
         assert_not_protected_historical_dir(child)
     assert not child.exists()
+
+
+def test_cuda_probe_rejects_provider_change_during_execution() -> None:
+    ort = MagicMock()
+    cuda = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    ort.get_available_providers.return_value = cuda
+    session = ort.InferenceSession.return_value
+    session.get_providers.side_effect = [cuda, ["CPUExecutionProvider"]]
+    session.run.return_value = [[[1.0, 0.0, 3.5, 0.0]]]
+    with patch.dict(sys.modules, {"onnxruntime": ort}):
+        ok, _, details = probe_onnxruntime_cuda()
+    assert not ok
+    assert details["active_providers"] == ["CPUExecutionProvider"]
+    session.disable_fallback.assert_called_once_with()
+    ort.SessionOptions.return_value.add_session_config_entry.assert_called_once_with(
+        "session.disable_cpu_ep_fallback", "1"
+    )
+
+
+def test_smoke_checks_each_measurement_even_with_valid_suite_metadata(tmp_path: Path) -> None:
+    import verify_smoke_outputs
+
+    record = {
+        "device": "cuda:0",
+        "model": "mobilenet_v3_large",
+        "status": "ok",
+        "latency_ms_mean": 2.0,
+        "throughput_mean_ips": 500.0,
+        "num_trials": 3,
+        "raw_trial_means_ms": [2.0] * 3,
+        "raw_trial_ips": [500.0] * 3,
+    }
+    path = tmp_path / "exp_a_batch_scaling.json"
+
+    def errors(second: dict) -> list[str]:
+        payload = {
+            "device": "cuda",
+            "records": [record, second],
+            "provenance_ref": {"run_id": "one", "deployment_context": {}},
+        }
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return verify_smoke_outputs._verify_experiment_json(
+            "exp_a_batch_scaling", path, expected_device="cuda", expected_model="mobilenet_v3_large",
+            expected_min_trials=3, require_build_metadata=False,
+        )[0]
+
+    assert not errors(record)
+    assert errors({**record, "device": "cpu"})
+    assert errors({**record, "num_trials": 4})
+    assert errors({**record, "raw_trial_ips": [500.0] * 4})
+    for key in ("device", "model", "raw_trial_means_ms", "raw_trial_ips"):
+        assert errors({k: v for k, v in record.items() if k != key})
