@@ -1,0 +1,58 @@
+# Exclude VCS, datasets, caches, large artifacts, secrets, and local environments from Docker build context.
+.git
+.gitignore
+.gitattributes
+.github
+
+# Local virtual environments and Python caches
+.venv
+venv
+ENV
+env
+**/__pycache__
+**/*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+build
+dist
+
+# Never bundle historical results, datasets, weights, or local outputs into container images
+results
+outputs
+data
+cache
+.cache
+weights
+assets
+notebooks
+
+# Binary weights, traces, and archives
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.trt
+*.engine
+*.bin
+*.safetensors
+*.tar
+*.tgz
+*.tar.gz
+*.zip
+*.trace.json
+
+# Secrets, local env files, and IDE junk
+.env
+.env.*
+*secret*
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+.vscode
+.idea
+*.swp
