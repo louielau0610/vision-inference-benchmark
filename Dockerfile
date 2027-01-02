@@ -119,6 +119,13 @@ USER ${BENCH_UID}:${BENCH_GID}
 ENTRYPOINT ["/usr/local/bin/vision-bench-entrypoint"]
 CMD ["--help"]
 
+# Optional compiler toolchain for Experiment H. Keep the ordinary CUDA runtime lean.
+FROM cuda AS cuda-compile
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV TORCHINDUCTOR_CACHE_DIR=/tmp/vision-inductor TRITON_CACHE_DIR=/tmp/vision-triton
+USER ${BENCH_UID}:${BENCH_GID}
 
 # ==============================================================================
 # TARGET 2: CPU-Only Image (Default Build Target — Zero CUDA Dependencies)

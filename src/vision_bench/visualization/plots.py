@@ -33,6 +33,7 @@ from vision_bench.visualization.stability_plots import (
     plot_fp32_baseline_contexts,
     plot_gpu_telemetry_timeline,
     plot_isolated_residency_ablation,
+    plot_linux_docker_triton_compile,
     plot_order_and_cross_session,
     plot_timing_methodology_comparison,
 )
@@ -830,6 +831,7 @@ def _write_markdown_report(
     exp_f2: dict[str, Any] | None = None,
     exp_g: dict[str, Any] | None = None,
     exp_g6: dict[str, Any] | None = None,
+    exp_h: dict[str, Any] | None = None,
     unverified_diagnostic: bool = False,
     figures_dir: Path | None = None,
     primary_manifest_exps: dict[str, Any] | None = None,
@@ -1254,6 +1256,37 @@ def _write_markdown_report(
             )
         lines.append("")
 
+    if exp_h:
+        lines.extend(["## Experiment H — Linux Container & Native Triton `torch.compile` Validation", ""])
+        lines.append(
+            f"- **Runtime**: `{exp_h.get('os_platform')}` | **In Container**: {exp_h.get('in_container')} "
+            f"(`{exp_h.get('container_runtime') or 'host'}`) | **PyTorch**: `{exp_h.get('pytorch_version')}` | "
+            f"**Triton**: `{exp_h.get('triton_version') or 'N/A'}`"
+        )
+        lines.append("")
+        lines.append(
+            "| Model | B | N | Mode | Cold + 1st Pass (s) | Steady Mean (ms) | CV (%) | Throughput (img/s) | Speedup vs FP32 (95% CI) | Speedup vs BF16 Eager | Flips vs FP32 |"
+        )
+        lines.append("|---|---:|---:|---|---:|---:|---:|---:|---|---:|---:|")
+        for r in exp_h.get("records", []):
+            sf = r.get("speedup_vs_eager_fp32")
+            sf_lo = r.get("speedup_vs_eager_fp32_ci95_low")
+            sf_hi = r.get("speedup_vs_eager_fp32_ci95_high")
+            sf_s = (
+                f"{sf:.2f}× `[{sf_lo:.2f}, {sf_hi:.2f}]`"
+                if (sf is not None and sf_lo is not None and sf_hi is not None)
+                else (f"{sf:.2f}×" if sf is not None else "—")
+            )
+            sb = r.get("speedup_vs_eager_bf16")
+            sb_s = f"{sb:.2f}×" if sb is not None else "—"
+            fl_s = str(r.get("vs_fp32_top1_flips")) if r.get("vs_fp32_top1_flips") is not None else "—"
+            lines.append(
+                f"| `{r['model']}` | {r['batch_size']} | {r['num_samples']} | `{r['mode']}` | "
+                f"{r['cold_first_pass_s']:.2f} | {r['mean_ms']:.2f} | {r['cv_pct']:.2f} | "
+                f"{r['throughput_ips']:.1f} | {sf_s} | {sb_s} | {fl_s} |"
+            )
+        lines.append("")
+
     if figures:
         lines.extend(["## Generated Figures", ""])
         for fig_p in sorted(p for p in figures if p.suffix == ".png"):
@@ -1527,6 +1560,7 @@ def generate_all_reports_and_figures(
     exp_f2 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_f2_region_workload", "exp_f2_region_workload.json")) else None
     exp_g = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_g_baseline_stability", "exp_g_baseline_stability.json")) else None
     exp_g6 = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_g6_isolated_residency", "exp_g6_isolated_residency.json")) else None
+    exp_h = _load_json_if_exists(p) if (p := _find_verified_experiment("exp_h_linux_compile", "exp_h_linux_compile.json")) else None
 
     # Validate explicit external historical reference BEFORE writing any formal artifacts!
     hist_fp32: dict[str, list[float]] | None = None
@@ -1631,6 +1665,8 @@ def generate_all_reports_and_figures(
         generated.extend(plot_adaptive_controlled_reeval(exp_g, out_figs))
     if exp_g6:
         generated.extend(plot_isolated_residency_ablation(exp_g6, out_figs))
+    if exp_h:
+        generated.extend(plot_linux_docker_triton_compile(exp_h, out_figs))
 
     report_path = _write_markdown_report(
         input_dir=in_path,
@@ -1646,6 +1682,7 @@ def generate_all_reports_and_figures(
         exp_f2=exp_f2,
         exp_g=exp_g,
         exp_g6=exp_g6,
+        exp_h=exp_h,
         unverified_diagnostic=unverified_mode,
         figures_dir=out_figs,
         primary_manifest_exps=manifest_exps,

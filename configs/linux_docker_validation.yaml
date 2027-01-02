@@ -1,0 +1,59 @@
+# Experiment H — Linux Docker & Native Triton torch.compile Validation
+# Evaluates PyTorch Eager (FP32 & BF16 AMP) vs. native Linux TorchInductor/Triton
+# torch.compile (mode="default" and mode="reduce-overhead" with CUDAGraph trees)
+# inside the cuda-compile target on the exact held-out Imagenette timing subset.
+#
+# Output directory is strictly isolated from all previous suites.
+
+name: linux_docker_validation
+seed: 42
+device: cuda
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: outputs/linux_docker_validation
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+adaptive_precision:
+  enabled: false
+region_workload:
+  enabled: false
+baseline_stability:
+  enabled: false
+
+linux_compile:
+  enabled: true
+  models:
+    - resnet50
+    - vit_b_16
+  batch_sizes:
+    - 1
+    - 8
+    - 32
+  dataset: imagenette
+  max_samples: 3925
+  calibration_fraction: 0.30
+  timing_max_samples: 250
+  timing_max_samples_b1: 64
+  modes:
+    - eager_fp32
+    - eager_bf16_amp
+    - compile_default_bf16_amp
+    - compile_reduce_overhead_bf16_amp
+  warmup_passes: 2
+  num_trials: 10
+  telemetry_enabled: true
+  telemetry_backend: auto
+  telemetry_interval_ms: 100.0
+  expected_timing_subset_fingerprint: b5c2a9a9694fba17

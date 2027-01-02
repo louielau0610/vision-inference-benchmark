@@ -28,7 +28,7 @@ Modes (--mode):
   gpu-smoke          Build/reuse CUDA 12.6 image, verify GPU/CUDA/ORT-CUDA/NVML (no silent CPU fallback),
                      run lightweight GPU smoke benchmark + report + provenance.
   verify-historical  Read-only provenance verification of committed results/full_gpu,
-                     results/baseline_stability, and results/baseline_stability_g6 inside CPU image.
+                     results/baseline_stability, results/baseline_stability_g6 and results/linux_docker_validation.
 
 Options:
   --mode <mode>          Execution mode (default: cpu-quickstart).
@@ -148,7 +148,7 @@ check_not_protected_historical() {
   local target_dir="$1"
   local norm_target
   norm_target="$(resolve_norm_path "$target_dir")"
-  for protected_sub in full_gpu baseline_stability baseline_stability_g6; do
+  for protected_sub in full_gpu baseline_stability baseline_stability_g6 linux_docker_validation; do
     local pdir="${REPO_ROOT}/results/${protected_sub}"
     if [[ -d "$pdir" ]]; then
       local norm_p
@@ -203,7 +203,7 @@ build_image_if_needed
 
 if [[ "$MODE" == "verify-historical" ]]; then
   echo "=== Verifying committed historical artifacts (read-only mount, offline) ==="
-  for suite in full_gpu baseline_stability baseline_stability_g6; do
+  for suite in full_gpu baseline_stability baseline_stability_g6 linux_docker_validation; do
     echo "--- Auditing results/${suite} ---"
     docker run --rm --init --network none \
       "${DOCKER_USER_ARGS[@]}" \
@@ -211,7 +211,7 @@ if [[ "$MODE" == "verify-historical" ]]; then
       "${IMAGE_TAG}" \
       provenance --input "/workspace/historical_results/${suite}"
   done
-  echo "All 3 historical suites verified cleanly inside container (read-only)."
+  echo "All 4 historical suites verified cleanly inside container (read-only)."
   exit 0
 fi
 

@@ -8,7 +8,7 @@ A reproducible ML systems benchmarking and statistical reliability framework ans
 
 > **How do batching, numerical precision, adaptive fallback, region-level serving, and inference backends affect the latency, throughput, memory footprint, and prediction reliability of vision models?**
 
-Published GPU measurements in `results/` were collected on an **NVIDIA GeForce RTX 4060 Laptop GPU (8 GiB, Ada Lovelace SM 8.9, CUDA 12.6)** using public models (`ResNet-50`, `ViT-B/16`, `MobileNetV3-Large`) and public datasets (`Imagenette2-320` and `COCO 2017`). Reproducible CPU-only and NVIDIA CUDA 12.6 Docker containers allow clean Linux execution, offline synthetic verification, and strict read-only artifact auditing.
+Published GPU measurements in `results/` were collected on an **NVIDIA GeForce RTX 4060 Laptop GPU (8 GiB, Ada Lovelace SM 8.9, CUDA 12.6 for A–G6 and 12.4 for H)** using public models (`ResNet-50`, `ViT-B/16`, `MobileNetV3-Large`) and public datasets (`Imagenette2-320` and `COCO 2017`). Reproducible CPU-only and NVIDIA CUDA 12.6 Docker containers allow clean Linux execution, offline synthetic verification, and strict read-only artifact auditing.
 
 ---
 
@@ -41,7 +41,7 @@ flowchart LR
 
     CFG["Configuration\n(YAML Suites + Constraints)"]
     DOC["Environment Doctor\n(CUDA, ORT CUDA EP, NVML,\nDependency & Write Probes)"]
-    RUN["Experiment Runner\n(Experiments A–G6,\nHistorical Dir Guards)"]
+    RUN["Experiment Runner\n(Experiments A–H,\nHistorical Dir Guards)"]
     MOD["Models & Backends\n(PyTorch Eager, ONNX Runtime,\ntorch.compile, Adaptive & Region Engines)"]
     TIM["Timing & Telemetry\n(CUDA Events, Sync Wall-Clock,\n10 Hz NVML Background Collector)"]
     STA["Statistical & Stability Analysis\n(Stratified Bootstrap CIs, McNemar,\nStrict FP32 & Regression Checks)"]
@@ -101,6 +101,7 @@ pip install --no-deps -e .
 vision-bench provenance --input results/full_gpu
 vision-bench provenance --input results/baseline_stability
 vision-bench provenance --input results/baseline_stability_g6
+vision-bench provenance --input results/linux_docker_validation
 
 # 2. Full runtime install using pinned constraints
 python -m venv .venv
@@ -137,6 +138,7 @@ vision-bench report --input outputs/quickstart
 | **F2 — Region Vision Workload** | `vision-bench workload --config configs/region_workload.yaml` | Shared-image `ViT-B/16` patch pooling + batched focal crops on 50 COCO 2017 scenes | [docs/region_workloads.md](docs/region_workloads.md), [fig15](assets/fig15_region_workload_scaling.png) |
 | **G — Telemetry & FP32 Stability** | `vision-bench stability --config configs/baseline_stability.yaml` | 10 Hz NVML telemetry, controlled FP32 stability (`G0`–`G5`), timing audit, `torch.profiler`, adaptive re-eval | [docs/baseline_stability.md](docs/baseline_stability.md), [docs/gpu_telemetry.md](docs/gpu_telemetry.md), [fig16](assets/fig16_fp32_baseline_contexts.png)–[fig20](assets/fig20_adaptive_controlled_reeval.png) |
 | **G6 — Isolated Residency Ablation** | `vision-bench stability --config configs/residency_ablation_g6.yaml` | Fresh-process VRAM residency ablation (`R0`–`R3`, 12 PIDs, 6-stage memory lifecycle, raw telemetry) | [docs/baseline_stability.md](docs/baseline_stability.md), [report.md](results/baseline_stability_g6/report.md), [fig21](assets/fig21_isolated_residency_ablation.png) |
+| **H — Linux compilation** | `vision-bench run --config configs/linux_docker_validation.yaml --only exp_h` | Per-pass latency, first-pass cost and prediction agreement across eager and compiled modes | [Method and results](docs/linux_docker.md), [Figure 22](assets/fig22_linux_docker_triton_compile.png) |
 
 ---
 
@@ -155,6 +157,8 @@ vision-bench report --input outputs/quickstart
 
 ---
 
+On Linux, compiling ViT-B/16 with BF16 and `reduce-overhead` cut steady-state pass time from 675.37 to 591.76 ms versus eager BF16 (1.14×) on 250 preloaded images at batch size 32. The same run was 2.88× faster than eager FP32. The first compiled pass took 18.43 seconds. [Experiment H](docs/linux_docker.md) reports all six model and batch combinations, including regressions.
+
 ## 7. Reproducibility and Artifact Verification
 
 All committed artifacts under `results/` are serialized in canonical **UTF-8 LF** format (enforced by `.gitattributes` and `vision_bench.io_utils`) with SHA-256 checksums and exact byte counts tracked in `suite_manifest.json` and `runs/<run_id>/provenance.json`.
@@ -164,6 +168,7 @@ All committed artifacts under `results/` are serialized in canonical **UTF-8 LF*
 vision-bench provenance --input results/full_gpu
 vision-bench provenance --input results/baseline_stability
 vision-bench provenance --input results/baseline_stability_g6
+vision-bench provenance --input results/linux_docker_validation
 
 # Offline report regeneration (refuses tampered/unregistered artifacts unless --allow-unverified is passed)
 vision-bench report --input results/full_gpu --figures-dir results/full_gpu/figures
@@ -190,7 +195,7 @@ pytest -q -m "not gpu"
 
 ## 9. Limitations
 
-- **Hardware Scope**: Published GPU results in `results/` reflect a single 24-SM Ada Lovelace laptop GPU (RTX 4060, 8 GiB, CUDA 12.6) subject to laptop thermal/power envelopes (as evidenced by Experiment G6 `cross_session_stability = FAIL` under active `hw_thermal_slowdown`). Speedups such as `2.465×` (`ViT-B/16`) and `2.128×` (`ResNet-50`) are specific to those measured conditions and do not guarantee identical ratios on other GPUs.
+- **Hardware Scope**: Published GPU results in `results/` reflect a single 24-SM Ada Lovelace laptop GPU (RTX 4060, 8 GiB, CUDA 12.6 for A–G6 and 12.4 for H) subject to laptop thermal/power envelopes (as evidenced by Experiment G6 `cross_session_stability = FAIL` under active `hw_thermal_slowdown`). Speedups such as `2.465×` (`ViT-B/16`) and `2.128×` (`ResNet-50`) are specific to those measured conditions and do not guarantee identical ratios on other GPUs.
 - **Synthetic Smoke vs. Real GPU Benchmarks**: Offline Docker smoke tests (`configs/docker_cpu_smoke.yaml`, `configs/docker_gpu_smoke.yaml`) validate execution correctness, backends, reporting, and provenance on synthetic inputs with `pretrained: false`; they are not formal performance benchmarks.
 - **Finite-Sample Statistical Resolution & Historical Metadata**: On Imagenette's calibration split (`n_cal = 1,178`), zero observed residual disagreements yield a minimum exact 95% Clopper–Pearson upper bound of `0.254%`. In historical `results/baseline_stability/`, per-session adaptive TF32/fingerprint/expected-count records were not persisted and remain explicitly classified as `UNVERIFIABLE`.
 - **Optional Backends**: `TensorRTBackend`, `vit_b_16` TorchScript ONNX export (`aten::_native_multi_head_attention`), and external VLM captioner weights are not bundled and are reported explicitly as unsupported or unexecuted.

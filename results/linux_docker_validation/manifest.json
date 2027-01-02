@@ -1,0 +1,11 @@
+{
+  "schema_version": "2.0",
+  "suite_manifest": "suite_manifest.json",
+  "updated_utc": "2026-12-30T10:01:44.159985+00:00",
+  "experiments_run": [
+    "exp_h_linux_compile"
+  ],
+  "active_run_ids": {
+    "exp_h_linux_compile": "20261230T095227Z_hlinuxcomp_193c01"
+  }
+}

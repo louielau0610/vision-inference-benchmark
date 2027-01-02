@@ -188,6 +188,34 @@ class BaselineStabilityConfig:
 
 
 @dataclass
+class LinuxCompileConfig:
+    """Configuration for Experiment H: Linux Container & Native Triton torch.compile Validation."""
+
+    enabled: bool = False
+    models: list[str] = field(default_factory=lambda: ["resnet50", "vit_b_16"])
+    batch_sizes: list[int] = field(default_factory=lambda: [1, 8, 32])
+    dataset: str = "imagenette"
+    max_samples: int = 3925
+    calibration_fraction: float = 0.30
+    timing_max_samples: int = 250
+    timing_max_samples_b1: int = 64
+    modes: list[str] = field(
+        default_factory=lambda: [
+            "eager_fp32",
+            "eager_bf16_amp",
+            "compile_default_bf16_amp",
+            "compile_reduce_overhead_bf16_amp",
+        ]
+    )
+    warmup_passes: int = 2
+    num_trials: int = 10
+    telemetry_enabled: bool = True
+    telemetry_backend: str = "auto"
+    telemetry_interval_ms: float = 100.0
+    expected_timing_subset_fingerprint: str | None = None
+
+
+@dataclass
 class SuiteConfig:
     """Top-level configuration for a reproducible benchmark run."""
 
@@ -210,6 +238,7 @@ class SuiteConfig:
     adaptive_precision: AdaptivePrecisionConfig = field(default_factory=AdaptivePrecisionConfig)
     region_workload: RegionWorkloadConfig = field(default_factory=RegionWorkloadConfig)
     baseline_stability: BaselineStabilityConfig = field(default_factory=BaselineStabilityConfig)
+    linux_compile: LinuxCompileConfig = field(default_factory=LinuxCompileConfig)
 
 
 def _merge_dataclass(cls: type[Any], data: dict[str, Any] | None) -> Any:
@@ -250,6 +279,7 @@ def load_config(path: str | Path) -> SuiteConfig:
         "adaptive_precision",
         "region_workload",
         "baseline_stability",
+        "linux_compile",
     }
     unknown = set(raw.keys()) - top_keys
     if unknown:
@@ -277,4 +307,5 @@ def load_config(path: str | Path) -> SuiteConfig:
         baseline_stability=_merge_dataclass(
             BaselineStabilityConfig, raw.get("baseline_stability")
         ),
+        linux_compile=_merge_dataclass(LinuxCompileConfig, raw.get("linux_compile")),
     )

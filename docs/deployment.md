@@ -102,7 +102,7 @@ docker build --target cuda -t vision-inference-benchmark:cuda \
 - Both container images run as a non-root user (`USER ${BENCH_UID}:${BENCH_GID}`).
 - On Linux hosts, pass `--user "$(id -u):$(id -g)"` and pre-create host mount directories (`mkdir -p outputs data cache`) so generated JSON, CSV, PNG, SVG, and Markdown files are owned directly by your host user (never root-owned).
 - Container cache directories (`HOME=/tmp/bench-home`, `MPLCONFIGDIR=/tmp/matplotlib`, `XDG_CACHE_HOME=/tmp/cache`, `TORCH_HOME=/tmp/torch`) live under `/tmp` so arbitrary host UIDs work cleanly without permission errors.
-- Historical results (`results/full_gpu/`, `results/baseline_stability/`, `results/baseline_stability_g6/`) are mounted **read-only** (`:ro`) for verification and protected in code against accidental overwrite:
+- Historical results (`results/full_gpu/`, `results/baseline_stability/`, `results/baseline_stability_g6/`, `results/linux_docker_validation/`) are mounted **read-only** (`:ro`) for verification and protected in code against accidental overwrite:
   ```bash
   make docker-verify
   ```

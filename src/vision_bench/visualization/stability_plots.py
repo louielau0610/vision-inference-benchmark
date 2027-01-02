@@ -600,3 +600,131 @@ def plot_isolated_residency_ablation(exp_g6: dict[str, Any], out_dir: Path) -> l
     )
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     return save_figure(fig, out_dir / "fig21_isolated_residency_ablation")
+
+
+COMPILE_MODE_SHORT: dict[str, str] = {
+    "eager_bf16_amp": "Eager BF16 AMP",
+    "compile_default_bf16_amp": "torch.compile (default / Triton)",
+    "compile_reduce_overhead_bf16_amp": "torch.compile (reduce-overhead / CUDAGraphs)",
+}
+
+
+def plot_linux_docker_triton_compile(exp_h: dict[str, Any], out_dir: Path) -> list[Path]:
+    """Figure 22: Experiment H — Linux Docker Native Triton torch.compile Speedup & Cold Compile Cost."""
+    blocks = exp_h.get("blocks", [])
+    if not blocks:
+        return []
+
+    models = sorted({str(b["model"]) for b in blocks})
+    apply_publication_style()
+    fig, axes = plt.subplots(1, len(models) + 1, figsize=(4.8 * len(models) + 4.4, 4.7), squeeze=False)
+    pretty_m = {"resnet50": "ResNet-50", "vit_b_16": "ViT-B/16"}
+    mode_colors = {
+        "eager_bf16_amp": PALETTE["gray"],
+        "compile_default_bf16_amp": PALETTE["blue"],
+        "compile_reduce_overhead_bf16_amp": PALETTE["green"],
+    }
+
+    # Left panels: Speedup vs eager_fp32 across batch sizes per model (with 95% ratio-of-means CI)
+    for m_idx, model_name in enumerate(models):
+        ax = axes[0, m_idx]
+        m_blocks = sorted([b for b in blocks if b["model"] == model_name], key=lambda x: int(x["batch_size"]))
+        bs_list = [int(b["batch_size"]) for b in m_blocks]
+        modes_present = [
+            m for m in ("eager_bf16_amp", "compile_default_bf16_amp", "compile_reduce_overhead_bf16_amp")
+            if any(m in b.get("active_modes", []) for b in m_blocks)
+        ]
+        if not modes_present:
+            continue
+        x = np.arange(len(bs_list))
+        w = 0.72 / len(modes_present)
+        y_max = 1.0
+        for j, mode in enumerate(modes_present):
+            vals: list[float] = []
+            lo_e: list[float] = []
+            hi_e: list[float] = []
+            for blk in m_blocks:
+                sp = blk.get("speedups_vs_eager_fp32", {}).get(mode)
+                if sp and sp.get("point_estimate") is not None:
+                    pt = float(sp["point_estimate"])
+                    lo = float(sp["ci95_low"]) if sp.get("ci95_low") is not None else pt
+                    hi = float(sp["ci95_high"]) if sp.get("ci95_high") is not None else pt
+                    vals.append(pt)
+                    lo_e.append(max(0.0, pt - lo))
+                    hi_e.append(max(0.0, hi - pt))
+                    y_max = max(y_max, hi)
+                else:
+                    vals.append(0.0)
+                    lo_e.append(0.0)
+                    hi_e.append(0.0)
+            offset = (j - (len(modes_present) - 1) / 2.0) * w
+            ax.bar(
+                x + offset,
+                vals,
+                width=w,
+                yerr=[lo_e, hi_e],
+                capsize=3,
+                label=COMPILE_MODE_SHORT.get(mode, mode),
+                color=mode_colors.get(mode, SERIES_COLORS[j % len(SERIES_COLORS)]),
+                edgecolor="#1F2937",
+                linewidth=0.5,
+            )
+            for xi, v, he in zip(x + offset, vals, hi_e, strict=True):
+                if v > 0:
+                    ax.text(xi, v + he + y_max * 0.025, f"{v:.2f}×", ha="center", va="bottom", fontsize=6.7, fontweight="bold")
+        ax.axhline(1.0, color="#6B7280", linestyle="--", linewidth=0.9)
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"B={b}" for b in bs_list], fontsize=8.8)
+        ax.set_ylim(0, y_max * 1.32)
+        ax.set_ylabel("Speedup vs. Strict FP32 Eager (×)")
+        ax.set_title(f"{pretty_m.get(model_name, model_name)}\n(Mean ± 95% Ratio-of-Means CI)")
+        if m_idx == 0:
+            ax.legend(loc="upper right", fontsize=7.0, framealpha=0.92)
+
+    # Rightmost panel: One-time cold compile + first-pass time (seconds)
+    ax_c = axes[0, len(models)]
+    comp_labels: list[str] = []
+    def_s: list[float] = []
+    red_s: list[float] = []
+    for blk in sorted(blocks, key=lambda b: (str(b["model"]), int(b["batch_size"]))):
+        ms = blk.get("mode_summaries", {})
+        c_def = float(ms.get("compile_default_bf16_amp", {}).get("cold_first_pass_s", 0.0))
+        c_red = float(ms.get("compile_reduce_overhead_bf16_amp", {}).get("cold_first_pass_s", 0.0))
+        if c_def > 0 or c_red > 0:
+            m_tag = "RN50" if blk["model"] == "resnet50" else ("ViT" if blk["model"] == "vit_b_16" else blk["model"])
+            comp_labels.append(f"{m_tag}\nB={blk['batch_size']}")
+            def_s.append(c_def)
+            red_s.append(c_red)
+    if comp_labels:
+        xc = np.arange(len(comp_labels))
+        wc = 0.36
+        ax_c.bar(xc - wc / 2, def_s, width=wc, label="default (Triton)", color=PALETTE["blue"], edgecolor="#1F2937", linewidth=0.5)
+        ax_c.bar(xc + wc / 2, red_s, width=wc, label="reduce-overhead", color=PALETTE["green"], edgecolor="#1F2937", linewidth=0.5)
+        c_top = max([*def_s, *red_s, 1.0]) * 1.22
+        for i in range(len(comp_labels)):
+            if def_s[i] > 0:
+                ax_c.text(xc[i] - wc / 2, def_s[i] + c_top * 0.015, f"{def_s[i]:.1f}s", ha="center", va="bottom", fontsize=7.0)
+            if red_s[i] > 0:
+                ax_c.text(xc[i] + wc / 2, red_s[i] + c_top * 0.015, f"{red_s[i]:.1f}s", ha="center", va="bottom", fontsize=7.0)
+        ax_c.set_xticks(xc)
+        ax_c.set_xticklabels(comp_labels, fontsize=7.8)
+        ax_c.set_ylim(0, c_top)
+        ax_c.set_ylabel("Cold Compile + First Pass (s)")
+        ax_c.set_title("One-Time Compile Overhead\n(Excluded From Steady State)")
+        ax_c.legend(loc="upper right", fontsize=7.4)
+    else:
+        ax_c.text(0.5, 0.5, "No compiled modes active", ha="center", va="center", transform=ax_c.transAxes)
+        ax_c.set_axis_off()
+
+    env_tag = (
+        f"Linux Docker ({exp_h.get('container_runtime') or 'container'}, Triton {exp_h.get('triton_version') or 'N/A'})"
+        if exp_h.get("in_container")
+        else f"{exp_h.get('os_platform', 'Host')} (Triton {exp_h.get('triton_version') or 'N/A'})"
+    )
+    fig.suptitle(
+        f"Experiment H: Native Linux Triton torch.compile vs. Eager ({env_tag})",
+        fontsize=11.6,
+        fontweight="bold",
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    return save_figure(fig, out_dir / "fig22_linux_docker_triton_compile")

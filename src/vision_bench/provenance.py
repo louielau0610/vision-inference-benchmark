@@ -43,6 +43,7 @@ PROTECTED_HISTORICAL_SUBDIRS: tuple[str, ...] = (
     "full_gpu",
     "baseline_stability",
     "baseline_stability_g6",
+    "linux_docker_validation",
 )
 
 
