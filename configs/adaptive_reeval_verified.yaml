@@ -1,0 +1,66 @@
+# Verified Controlled Adaptive Precision Re-evaluation (Experiment G adaptive_reeval_only mode)
+# Reuses Experiment G's subprocess-isolated adaptive re-evaluation harness with full per-session
+# TF32, fingerprint, reliability_250, and raw 10 Hz NVML telemetry logging.
+name: adaptive_reeval_verified
+seed: 42
+device: cuda
+pretrained: true
+allow_tf32: false
+randomize_order: true
+output_dir: results/adaptive_reeval_verified
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: false
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+adaptive_precision:
+  enabled: false
+region_workload:
+  enabled: false
+linux_compile:
+  enabled: false
+
+baseline_stability:
+  enabled: true
+  mode: adaptive_reeval_only
+  primary_model: vit_b_16
+  control_models: [resnet50]
+  primary_batch_size: 32
+  extended_batch_sizes: []
+  dataset: imagenette
+  max_samples: 3925
+  calibration_fraction: 0.30
+  timing_max_samples: 250
+  expected_timing_subset_fingerprint: b5c2a9a9694fba17
+  num_sessions: 3
+  trials_per_session: 10
+  warmup_passes: 2
+  telemetry_enabled: true
+  telemetry_backend: auto
+  telemetry_interval_ms: 100.0
+  run_workload_history: false
+  run_process_isolation: true
+  run_timing_comparison: false
+  run_operator_profiling: false
+  run_adaptive_reevaluation: true
+  adaptive_low_precision: bf16_amp
+  adaptive_margin_threshold: 0.02
+  fp32_drift_warn_pct: 5.0
+  fp32_drift_fail_pct: 10.0
+  max_trial_cv_warn_pct: 5.0
+  max_trial_cv_fail_pct: 15.0
+  max_cross_session_spread_warn_pct: 5.0
+  max_cross_session_spread_fail_pct: 12.0
+  min_telemetry_coverage_warn: 0.90
+  min_telemetry_coverage_fail: 0.70
+  max_clock_drop_warn_pct: 10.0
+  max_clock_drop_fail_pct: 20.0
+  min_trials_per_condition: 10

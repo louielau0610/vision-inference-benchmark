@@ -30,11 +30,13 @@ jobs:
           pip install --no-deps -e .
           pip install pytest
 
-      - name: Audit committed full_gpu, baseline_stability, and baseline_stability_g6 artifacts (read-only)
+      - name: Audit committed full_gpu, baseline_stability, baseline_stability_g6, linux_docker_validation, and adaptive_reeval_verified artifacts (read-only)
         run: |
           vision-bench provenance --input results/full_gpu
           vision-bench provenance --input results/baseline_stability
           vision-bench provenance --input results/baseline_stability_g6
+          vision-bench provenance --input results/linux_docker_validation
+          vision-bench provenance --input results/adaptive_reeval_verified
 
       - name: Run cross-platform provenance, migration & script routing tests
         run: pytest -v tests/test_cross_platform_integrity.py tests/test_script_orchestration.py
@@ -78,11 +80,13 @@ jobs:
           fi
           echo "Verified doctor --require-cuda fails fast on CPU runner (rc=$rc)"
 
-      - name: Audit committed full_gpu, baseline_stability, and baseline_stability_g6 artifacts (read-only)
+      - name: Audit committed full_gpu, baseline_stability, baseline_stability_g6, linux_docker_validation, and adaptive_reeval_verified artifacts (read-only)
         run: |
           vision-bench provenance --input results/full_gpu
           vision-bench provenance --input results/baseline_stability
           vision-bench provenance --input results/baseline_stability_g6
+          vision-bench provenance --input results/linux_docker_validation
+          vision-bench provenance --input results/adaptive_reeval_verified
 
       - name: Validate GPU and Docker orchestration scripts (syntax & dry-run)
         run: |

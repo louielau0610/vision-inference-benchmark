@@ -439,3 +439,94 @@ def test_full_array_sha256_logits_fingerprint_sensitivity_and_legacy_classificat
             # Runtime full-array comparison still confirmed exact bitwise equality
             assert run["parity_vs_r0"]["exact_bitwise_equal"] is True
             assert run["parity_vs_r0"]["max_abs_logit_diff"] == pytest.approx(0.0)
+
+
+def test_adaptive_reeval_only_mode_cpu_smoke_per_session_provenance_and_figure20(tmp_path: Path) -> None:
+    """Verify adaptive_reeval_only mode records full per-session metadata, passes comparability, and renders Fig 20."""
+    real_cfg = load_config(REPO_ROOT / "configs/adaptive_reeval_verified.yaml")
+    assert real_cfg.baseline_stability.mode == "adaptive_reeval_only"
+    assert real_cfg.output_dir == "results/adaptive_reeval_verified"
+    assert real_cfg.baseline_stability.expected_timing_subset_fingerprint == "b5c2a9a9694fba17"
+
+    out_dir = tmp_path / "adaptive_reeval_smoke"
+    cfg_path = tmp_path / "adaptive_reeval_smoke.yaml"
+    cfg_path.write_text(
+        f"""
+name: adaptive_reeval_smoke
+seed: 42
+device: cpu
+pretrained: false
+allow_tf32: false
+output_dir: {out_dir.as_posix()}
+data_dir: {(tmp_path / "data").as_posix()}
+cache_dir: {(tmp_path / "cache").as_posix()}
+
+batch_scaling:
+  enabled: false
+precision_reliability:
+  enabled: false
+region_batching:
+  enabled: false
+backend_comparison:
+  enabled: false
+profiling:
+  enabled: false
+
+baseline_stability:
+  enabled: true
+  mode: adaptive_reeval_only
+  primary_model: vit_b_16
+  control_models: [resnet50]
+  primary_batch_size: 4
+  dataset: synthetic
+  max_samples: 30
+  timing_max_samples: 10
+  num_sessions: 2
+  trials_per_session: 3
+  warmup_passes: 1
+  telemetry_enabled: true
+  telemetry_backend: mock
+  telemetry_interval_ms: 5.0
+  run_process_isolation: false
+  run_adaptive_reevaluation: true
+  adaptive_low_precision: bf16_amp
+  adaptive_margin_threshold: 0.02
+  min_trials_per_condition: 3
+""",
+        encoding="utf-8",
+    )
+
+    with patch(
+        "vision_bench.benchmarks.exp_g_stability.load_model",
+        side_effect=lambda name, pretrained=False, device="cpu": _tiny_loaded_model(name, device),
+    ):
+        run_benchmark_suite(load_config(cfg_path), only_experiment="exp_g")
+
+    audit = validate_suite_manifest(out_dir)
+    assert audit.is_valid is True, audit.errors
+    assert audit.experiments_audited == ["exp_g_baseline_stability"]
+
+    payload = json.loads((out_dir / "exp_g_baseline_stability.json").read_text(encoding="utf-8"))
+    assert payload["mode"] == "adaptive_reeval_only"
+    for rm in ("vit_b_16", "resnet50"):
+        rd = payload["adaptive_reevaluation"][rm]
+        assert rd["comparability_valid"] is True
+        assert rd["comparability_status"] == "PASS"
+        assert len(rd["per_session_summaries"]) == 2
+        assert len(rd["sessions"]) == 2
+        assert rd["adaptive_speedup_ci95"] is not None
+        stab = rd["fp32_stability_audit"]
+        assert stab["comparability_valid"] is True
+        chk_map = {c["check_name"]: c["status"] for c in stab["checks"]}
+        assert chk_map["execution_configuration_consistency"] == "PASS"
+        assert chk_map["numerical_parity"] == "PASS"
+        assert chk_map["cross_session_stability"] in {"PASS", "WARN", "FAIL"}
+
+    report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=out_dir / "figures")
+    assert report_path.exists()
+    rep_txt = report_path.read_text(encoding="utf-8")
+    assert "Per-Session Adaptive Re-evaluation Breakdown" in rep_txt
+    fig_names = {p.name for p in figs}
+    assert "fig20_adaptive_controlled_reeval.png" in fig_names
+    assert "fig20_adaptive_controlled_reeval.svg" in fig_names
+

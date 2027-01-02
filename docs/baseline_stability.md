@@ -170,6 +170,23 @@ Preserved historical G6 artifacts in `results/baseline_stability_g6/` (`8/8` ver
 | **ViT-B/16** | `1,612.0814` | `638.6803` | **`2.524×`** `[2.494, 2.554]` | `654.0136` | **`2.464905×`** **`[2.438, 2.493]`** | `+15.33 ms` (`+2.4008%`) | `0.80%` (2/250) | `0` (Static: `0`) | `90.40%` (all 3) | `2.71×` *(elevated by slower historical FP32)* |
 | **ResNet-50** | `559.9740` | `235.3214` | **`2.380×`** `[2.350, 2.411]` | `263.1927` | **`2.127619×`** **`[2.103, 2.152]`** | `+27.87 ms` (`+11.8439%`) | `3.60%` (9/250) | `0` (Static: `1`) | `88.00%` (Static: `87.60%`) | `2.16×` *(consistent within `-1.5%`)* |
 
+### 6.1 Verified Full-Metadata Follow-Up Run (`results/adaptive_reeval_verified/`)
+
+To close the historical `UNVERIFIABLE` per-session comparability gap without altering `results/baseline_stability/`, an isolated follow-up run (`run_id = 20270102T141235Z_gbaselines_3d8aec`, `git_commit = fa73e345913c`, `git_dirty = false`, `8/8` verified artifacts, `configs/adaptive_reeval_verified.yaml`) re-executed the exact `BF16 AMP` (`τ = 0.02`, `B = 32`, `n = 250`, `timing_subset_fingerprint = b5c2a9a9694fba17`, `TF32 = False`) adaptive comparison across **3 independent OS processes × 10 interleaved paired blocks per model** on the **identical** Windows 11 / RTX 4060 Laptop GPU / CUDA 12.6 / PyTorch 2.14.1+cu126 environment.
+
+Both models pass `validate_adaptive_reeval_sessions()` (`comparability_valid = True`, `status = PASS`, `cross_session_reliability_consistent = True`, `0` configuration discrepancies, and `max_abs_logit_diff = 0.0` cross-process strict FP32 parity across all 6 PIDs), with live `10 Hz` NVML telemetry retained across all 180 timed trials (`100.0%` coverage). All sessions are retained without filtering, including thermal-throttling session `s2`:
+
+- **`ViT-B/16`** (`3` PIDs `24284 / 61032 / 59864`, `77.0–78.3 °C`, mean SM clock `1,980–2,053 MHz`, active `hw_thermal_slowdown` & `sw_power_cap`):
+  - Per-session adaptive speedups: `s0 = 2.441×` (`1,636.12 / 670.34 ms`), `s1 = 2.459×` (`1,741.68 / 708.18 ms`), `s2 = 1.937×` (`1,739.54 / 898.12 ms`).
+  - Pooled (valid comparability, stratified paired ratio-of-means 95% CI): **Static BF16 `2.412×` `[2.292, 2.516]`**, **Adaptive `τ = 0.02` `2.248×` `[1.929, 2.464]`** (`+7.31%` vs. static); per-session online `n = 250` reliability identical across all 3 PIDs (`2/250` = `0.80%` fallback, `0/250` flips for both static and adaptive, `90.40%` GT accuracy).
+  - Retained FP32 stability audit (`overall = WARN`): `cross_session_stability = WARN` (`6.19%` spread), `clock_stability = WARN` (`19.9%` drop `[1,592, 2,424]` vs. `1,989 MHz`).
+- **`ResNet-50`** (`3` PIDs `37000 / 73256 / 76788`, `77.6–78.2 °C`, mean SM clock `2,132–2,231 MHz`, active `hw_thermal_slowdown` & `sw_power_cap`):
+  - Per-session adaptive speedups: `s0 = 2.105×` (`599.44 / 284.72 ms`), `s1 = 2.072×` (`596.40 / 287.88 ms`), `s2 = 1.756×` (`595.92 / 339.28 ms`).
+  - Pooled (valid comparability, stratified paired ratio-of-means 95% CI): **Static BF16 `2.317×` `[2.201, 2.397]`**, **Adaptive `τ = 0.02` `1.965×` `[1.761, 2.097]`** (`+17.93%` vs. static); per-session online `n = 250` reliability identical across all 3 PIDs (`9/250` = `3.60%` fallback, `1/250` static flip → `0/250` adaptive flips, `88.00%` adaptive vs. `87.60%` static GT accuracy).
+  - Retained FP32 stability audit (`overall = FAIL`): `cross_session_stability = PASS` (`0.59%` spread), `clock_stability = FAIL` (`23.4%` drop `[1,680, 2,550]` vs. `2,192 MHz`).
+
+Full per-session breakdown and Figure 20 live in [results/adaptive_reeval_verified/report.md](../results/adaptive_reeval_verified/report.md); see also the unified [Evidence Index](reproducibility.md#5-evidence-index).
+
 ---
 
 ## 7. Reproducibility Commands

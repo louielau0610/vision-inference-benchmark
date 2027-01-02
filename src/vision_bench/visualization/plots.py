@@ -1121,37 +1121,38 @@ def _write_markdown_report(
         lines.extend(["## Experiment G — GPU Telemetry & FP32 Baseline Stability", ""])
         pa = exp_g.get("primary_analysis", {})
         ra = pa.get("regression_audit", {})
-        lines.append(
-            f"- **Primary Workload**: `{exp_g.get('primary_model')}` B={exp_g.get('primary_batch_size')} | "
-            f"**Sessions**: {pa.get('num_sessions', '?')} | **Total Trials**: {pa.get('total_trials', '?')} | "
-            f"**Overall Stability Verdict**: `{ra.get('overall_status', 'N/A')}`"
-        )
-        tov = exp_g.get("telemetry_overhead")
-        if tov:
+        if pa.get("condition_summaries"):
             lines.append(
-                f"- **Telemetry Overhead (`{tov.get('backend_name')}`, {tov.get('interval_ms')} ms)**: "
-                f"`{tov.get('relative_overhead_pct', 0.0):+.3f}%` "
-                f"(95% CI `[{tov.get('relative_overhead_ci95_low_pct')}, {tov.get('relative_overhead_ci95_high_pct')}]%`, "
-                f"effective `{tov.get('effective_sampling_hz', 0.0):.1f}` Hz)"
+                f"- **Primary Workload**: `{exp_g.get('primary_model')}` B={exp_g.get('primary_batch_size')} | "
+                f"**Sessions**: {pa.get('num_sessions', '?')} | **Total Trials**: {pa.get('total_trials', '?')} | "
+                f"**Overall Stability Verdict**: `{ra.get('overall_status', 'N/A')}`"
             )
-        lines.append("")
-        lines.append(
-            "| Condition | N | Mean (ms) | Median (ms) | Std (ms) | CV (%) | 95% CI (ms) | Δ vs G0 (%) |"
-        )
-        lines.append("|---|---:|---:|---:|---:|---:|---|---:|")
-        for cond, summ in sorted(pa.get("condition_summaries", {}).items()):
-            pcomp = pa.get("paired_comparisons", {}).get(cond)
-            rel_s = f"{pcomp['pooled_relative_diff_pct']:+.2f}%" if pcomp else "0.00% (ref)"
-            ci_s = (
-                f"[{summ['ci95_low']:.1f}, {summ['ci95_high']:.1f}]"
-                if summ.get("ci95_low") is not None and summ.get("ci95_high") is not None
-                else "N/A"
-            )
+            tov = exp_g.get("telemetry_overhead")
+            if tov:
+                lines.append(
+                    f"- **Telemetry Overhead (`{tov.get('backend_name')}`, {tov.get('interval_ms')} ms)**: "
+                    f"`{tov.get('relative_overhead_pct', 0.0):+.3f}%` "
+                    f"(95% CI `[{tov.get('relative_overhead_ci95_low_pct')}, {tov.get('relative_overhead_ci95_high_pct')}]%`, "
+                    f"effective `{tov.get('effective_sampling_hz', 0.0):.1f}` Hz)"
+                )
+            lines.append("")
             lines.append(
-                f"| `{cond}` | {summ['n_samples']} | {summ['mean']:.2f} | {summ['median']:.2f} | "
-                f"{summ['std']:.2f} | {summ['cv_pct']:.2f} | {ci_s} | {rel_s} |"
+                "| Condition | N | Mean (ms) | Median (ms) | Std (ms) | CV (%) | 95% CI (ms) | Δ vs G0 (%) |"
             )
-        lines.append("")
+            lines.append("|---|---:|---:|---:|---:|---:|---|---:|")
+            for cond, summ in sorted(pa.get("condition_summaries", {}).items()):
+                pcomp = pa.get("paired_comparisons", {}).get(cond)
+                rel_s = f"{pcomp['pooled_relative_diff_pct']:+.2f}%" if pcomp else "0.00% (ref)"
+                ci_s = (
+                    f"[{summ['ci95_low']:.1f}, {summ['ci95_high']:.1f}]"
+                    if summ.get("ci95_low") is not None and summ.get("ci95_high") is not None
+                    else "N/A"
+                )
+                lines.append(
+                    f"| `{cond}` | {summ['n_samples']} | {summ['mean']:.2f} | {summ['median']:.2f} | "
+                    f"{summ['std']:.2f} | {summ['cv_pct']:.2f} | {ci_s} | {rel_s} |"
+                )
+            lines.append("")
 
         reeval = exp_g.get("adaptive_reevaluation", {})
         if reeval:
@@ -1164,6 +1165,7 @@ def _write_markdown_report(
             lines.append("|---|---:|---:|---:|---:|---:|---:|")
             unverifiable_models: list[str] = []
             suppressed_notes: list[str] = []
+            comparable_per_sess: list[tuple[str, dict[str, Any]]] = []
             for rm, rd in reeval.items():
                 hist_audit = audit_historical_adaptive_reevaluation(rd)
                 is_suppressed = (
@@ -1183,6 +1185,8 @@ def _write_markdown_report(
                         f"suppressed because cross-session comparability failed (`{n_disc}` discrepancy/discrepancies)."
                     )
                     continue
+                if rd.get("per_session_summaries"):
+                    comparable_per_sess.append((rm, rd))
                 if hist_audit.get("historical_legacy_schema") and hist_audit.get("status") == "UNVERIFIABLE":
                     unverifiable_models.append(
                         f"`{rm}` (missing legacy fields: {', '.join(hist_audit.get('unverifiable_fields', []))})"
@@ -1214,6 +1218,39 @@ def _write_markdown_report(
                     + "; ".join(unverifiable_models)
                     + "."
                 )
+                lines.append("")
+
+            # Per-session breakdown only for comparable, non-suppressed models with full per-session metadata
+            if comparable_per_sess:
+                lines.extend(["#### Per-Session Adaptive Re-evaluation Breakdown", ""])
+                lines.append(
+                    "| Model | Session | PID | Strict FP32 (ms) | Static BF16 (ms) | Adaptive τ=0.02 (ms) | Adaptive Speedup | Flips (Static / Adapt) | Mean Temp (°C) | Mean Clock (MHz) | Clock Events | FP32 Stability |"
+                )
+                lines.append("|---|---|---:|---:|---:|---:|---:|---|---:|---:|---|---|")
+                for rm, rd in comparable_per_sess:
+                    lp = rd["low_precision"]
+                    tau = rd["margin_threshold"]
+                    stat_k = f"static_{lp}"
+                    adap_k = f"adaptive_{lp}_margin_{float(tau):g}"
+                    stab_st = (rd.get("fp32_stability_audit") or {}).get("overall_status", "N/A")
+                    for ps_row in rd.get("per_session_summaries", []):
+                        pm = ps_row.get("policy_summaries") or {}
+                        r250 = ps_row.get("reliability_250") or {}
+                        to = ps_row.get("telemetry_overview") or {}
+                        f_m = pm.get("strict_fp32", {}).get("mean")
+                        s_m = pm.get(stat_k, {}).get("mean")
+                        a_m = pm.get(adap_k, {}).get("mean")
+                        a_sp = ps_row.get("adaptive_speedup_vs_fp32")
+                        fl_s = r250.get(stat_k, {}).get("residual_top1_flips_vs_fp32", "?")
+                        fl_a = r250.get(adap_k, {}).get("residual_top1_flips_vs_fp32", "?")
+                        t_s = f"{to['temp_c_mean']:.1f}" if to.get("temp_c_mean") is not None else "N/A"
+                        c_s = f"{to['sm_clock_mhz_mean']:.0f}" if to.get("sm_clock_mhz_mean") is not None else "N/A"
+                        ev_s = ", ".join(to.get("clock_event_reasons") or []) or "none"
+                        lines.append(
+                            f"| `{rm}` | `{ps_row.get('session_id')}` | {ps_row.get('pid')} | "
+                            f"{f_m:.2f} | {s_m:.2f} | {a_m:.2f} | {a_sp:.3f}× | "
+                            f"{fl_s} / {fl_a} | {t_s} | {c_s} | `{ev_s}` | `{stab_st}` |"
+                        )
                 lines.append("")
 
     if exp_g6:
