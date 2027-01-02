@@ -7,7 +7,10 @@ import shutil
 from pathlib import Path
 
 from vision_bench.cli import main as cli_main
-from vision_bench.diagnose.eval_harness import run_diagnostic_eval_harness
+from vision_bench.diagnose.eval_harness import (
+    _build_verified_vb_suite,
+    run_diagnostic_eval_harness,
+)
 from vision_bench.diagnose.sandbox import FactRegistry
 from vision_bench.diagnose.verifier import verify_diagnostic_narrative
 
@@ -114,3 +117,24 @@ def test_diagnose_rejects_out_of_suite_primary_even_in_preview(tmp_path: Path) -
     experiment["primary_artifact"] = "../other.json"
     path.write_text(json.dumps(manifest), encoding="utf-8")
     assert cli_main(["diagnose", "--input", str(suite), "--allow-unverified"]) == 2
+
+
+def test_missing_telemetry_does_not_imply_host_delay(tmp_path: Path) -> None:
+    for missing in ("power_draw_w_mean", "sm_clock_mhz_mean"):
+        telemetry = {"gpu_utilization_pct_mean": 40, "sm_clock_mhz_mean": 2100, "power_draw_w_mean": 20}
+        del telemetry[missing]
+        trials = [
+            {"mode": "eager_fp32", "latency_ms": 10, "telemetry": {"power_draw_w_mean": 60}}
+            for _ in range(3)
+        ]
+        if missing == "power_draw_w_mean":
+            for trial in trials:
+                trial["telemetry"] = None
+        trials.append({"mode": "eager_fp32", "latency_ms": 25, "telemetry": telemetry})
+        suite = _build_verified_vb_suite(
+            tmp_path / missing, "exp_h_linux_compile", "exp_h_linux_compile.json",
+            {"blocks": [{"model": "test", "batch_size": 8, "trials": trials}]},
+        )
+        report = tmp_path / "report.json"
+        assert cli_main(["diagnose", "--input", str(suite), "--json-out", str(report)]) == 0
+        assert json.loads(report.read_bytes())["num_findings"] == 0

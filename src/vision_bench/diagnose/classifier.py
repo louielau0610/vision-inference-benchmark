@@ -180,8 +180,8 @@ def _diagnose_exp_f(
     for (model_name, bs), entries in sorted(by_model_bs.items()):
         if len(entries) < 2:
             continue
-        vals = [e[2] for e in entries if e[2] > 0]
-        if len(vals) < 2:
+        entries = [e for e in entries if e[2] > 0]
+        if len(entries) < 2:
             continue
         min_e = min(entries, key=lambda e: e[2])
         max_e = max(entries, key=lambda e: e[2])
@@ -475,11 +475,13 @@ def _diagnose_exp_h(
                 continue
             med_lat = statistics.median(lats)
             for t_idx, tr in m_trials:
-                lat = float(tr.get("latency_ms", 0.0))
+                lat = float(tr.get("latency_ms") or 0.0)
                 te = tr.get("telemetry") or {}
                 util = te.get("gpu_utilization_pct_mean")
                 pwr = te.get("power_draw_w_mean")
                 clk = te.get("sm_clock_mhz_mean")
+                if pwr is None or clk is None:
+                    continue
                 if lat >= 1.5 * med_lat and util is not None and float(util) < 65.0:
                     other_pwrs = [
                         float((x.get("telemetry") or {}).get("power_draw_w_mean"))
@@ -487,10 +489,13 @@ def _diagnose_exp_h(
                         if x is not tr and (x.get("telemetry") or {}).get("power_draw_w_mean") is not None
                     ]
                     med_pwr = statistics.median(other_pwrs) if other_pwrs else None
-                    if med_pwr is None or (pwr is not None and float(pwr) < 0.78 * med_pwr):
+                    if med_pwr is not None and float(pwr) < 0.78 * med_pwr:
                         f_lat = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].trials[{t_idx}].latency_ms", metric_name=f"{model}_B{bs}_{mname}_spike_ms", value=lat, unit="ms")
                         med_key = "median" if "median" in ms.get(mname, {}) else "median_ms"
-                        f_med = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].mode_summaries.{mname}.{med_key}", metric_name=f"{model}_B{bs}_{mname}_median_ms", value=med_lat, unit="ms")
+                        med_path = f"$.blocks[{b_idx}].mode_summaries.{mname}.{med_key}"
+                        if ms.get(mname, {}).get(med_key) != med_lat:
+                            med_path = f"$.blocks[{b_idx}].trials#median_latency_ms_for_{mname}"
+                        f_med = _reg(reg, bundle, art, json_path=med_path, metric_name=f"{model}_B{bs}_{mname}_median_ms", value=med_lat, unit="ms")
                         f_util = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].trials[{t_idx}].telemetry.gpu_utilization_pct_mean", metric_name=f"{model}_B{bs}_{mname}_spike_util_pct", value=util, unit="%")
                         f_clk = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].trials[{t_idx}].telemetry.sm_clock_mhz_mean", metric_name=f"{model}_B{bs}_{mname}_spike_sm_clock_mhz", value=clk, unit="MHz")
                         f_pwr = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].trials[{t_idx}].telemetry.power_draw_w_mean", metric_name=f"{model}_B{bs}_{mname}_spike_power_w", value=pwr, unit="W")
@@ -501,8 +506,8 @@ def _diagnose_exp_h(
                             title=f"Possible host submission delay in {model} B={bs} {mname}",
                             summary=(
                                 f"Trial latency spiked to {lat:.1f} ms [{f_lat.fact_id}] vs. median {med_lat:.1f} ms [{f_med.fact_id}] "
-                                f"while SM clock remained high ({float(clk):.0f} MHz [{f_clk.fact_id}]) and GPU utilization/power fell "
-                                f"to {float(util):.1f}% [{f_util.fact_id}] / {float(pwr):.1f} W [{f_pwr.fact_id}]. "
+                                f"with an SM clock of {float(clk):.0f} MHz [{f_clk.fact_id}]. GPU utilization and power were "
+                                f"{float(util):.1f}% [{f_util.fact_id}] / {float(pwr):.1f} W [{f_pwr.fact_id}]. "
                                 f"Sampled telemetry alone cannot identify the cause."
                             ),
                             recommendation="Compare host launch and GPU execution traces for the outlier. Retain the trial.",

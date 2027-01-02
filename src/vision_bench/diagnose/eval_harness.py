@@ -290,7 +290,7 @@ def run_diagnostic_eval_harness(repo_root: Path) -> dict[str, Any]:
                         "block_key": "vit_b_16_B8",
                         "model": "vit_b_16",
                         "batch_size": 8,
-                        "mode_summaries": {"compile_default_bf16_amp": {"median_ms": 1000.0}},
+                        "mode_summaries": {"compile_default_bf16_amp": {"median_ms": 1005.0}},
                         "speedups_vs_eager_fp32": {},
                         "speedups_vs_eager_bf16": {},
                         "trials": [
