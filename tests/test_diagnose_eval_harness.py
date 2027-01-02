@@ -1,12 +1,4 @@
-"""Tests for Phase 5: Evidence-Grounded Agentic Performance Diagnostics (`vision-bench diagnose`).
-
-Pure Python stdlib tests (no PyTorch required) covering:
-- Full 20-case deterministic & adversarial evaluation harness (100% unverified rejection,
-  0% hallucination escape, 100% root-cause classification across all 4 committed suites
-  + synthetic regimes + cross-repo DrosoNav schema).
-- CLI `vision-bench diagnose` happy path, multi-suite execution, JSON/Markdown export,
-  and non-zero exit code on tampered suites.
-"""
+"""Offline diagnostic regressions for the CLI, manifests, and evidence checks."""
 
 from __future__ import annotations
 
@@ -16,11 +8,13 @@ from pathlib import Path
 
 from vision_bench.cli import main as cli_main
 from vision_bench.diagnose.eval_harness import run_diagnostic_eval_harness
+from vision_bench.diagnose.sandbox import FactRegistry
+from vision_bench.diagnose.verifier import verify_diagnostic_narrative
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_20_case_diagnostic_eval_harness_achieves_zero_hallucination_and_full_rejection() -> None:
+def test_twenty_diagnostic_regression_cases() -> None:
     scorecard = run_diagnostic_eval_harness(REPO_ROOT)
     failures = [c for c in scorecard["cases"] if not c["passed"]]
     assert not failures, f"Eval harness failures: {failures}"
@@ -60,6 +54,8 @@ def test_cli_diagnose_multi_suite_outputs_verified_json_and_markdown(tmp_path: P
     assert "# Evidence-Grounded Performance Diagnostic Report" in md_text
     assert "UNVERIFIED" not in md_text
     assert "[F001]" in md_text
+    assert "Stability audit FAIL" in md_text
+    assert "Cross-session comparability is UNVERIFIABLE" in md_text
 
 
 def test_cli_diagnose_rejects_tampered_suite_with_nonzero_exit(tmp_path: Path) -> None:
@@ -76,3 +72,45 @@ def test_cli_diagnose_rejects_tampered_suite_with_nonzero_exit(tmp_path: Path) -
     rc_diag = cli_main(["diagnose", "--input", str(tampered), "--allow-unverified", "--markdown-out", str(md_out)])
     assert rc_diag == 0
     assert "UNVERIFIED DIAGNOSTIC OUTPUT" in md_out.read_text(encoding="utf-8")
+
+
+def test_measurements_preserve_units_sign_and_citation_scope() -> None:
+    registry = FactRegistry()
+    registry.register(
+        suite_name="test", suite_schema="vision_bench_v2", experiment_name="latency",
+        run_id="example", artifact_path="sample.json", artifact_sha256="0" * 64,
+        json_path="$.latency", metric_name="latency", value=1200, unit="ms",
+    )
+    assert verify_diagnostic_narrative("Latency 1.2 s [F001]", registry).passed
+    for invalid in (
+        "# Latency 1200 s [F001]",
+        "Latency -1200 ms [F001]",
+        "Latency 1200 ms [F999]",
+        "Latency 1200 ms\nSource [F001]",
+        "Latency `1200.5 s` [F001]",
+    ):
+        assert not verify_diagnostic_narrative(invalid, registry).passed, invalid
+
+
+def test_diagnose_keeps_inputs_and_exports_separate(tmp_path: Path) -> None:
+    suite = tmp_path / "suite"
+    shutil.copytree(REPO_ROOT / "results" / "linux_docker_validation", suite)
+    source = suite / "exp_h_linux_compile.json"
+    original = source.read_bytes()
+    args = ["diagnose", "--input", str(suite)]
+    assert cli_main([*args, "--json-out", str(source)]) == 2
+    assert source.read_bytes() == original
+    output = tmp_path / "report"
+    assert cli_main([*args, "--json-out", str(output), "--markdown-out", str(output)]) == 2
+    assert not output.exists()
+
+
+def test_diagnose_rejects_out_of_suite_primary_even_in_preview(tmp_path: Path) -> None:
+    suite = tmp_path / "suite"
+    shutil.copytree(REPO_ROOT / "results" / "linux_docker_validation", suite)
+    path = suite / "suite_manifest.json"
+    manifest = json.loads(path.read_bytes())
+    experiment = next(iter(manifest["experiments"].values()))
+    experiment["primary_artifact"] = "../other.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert cli_main(["diagnose", "--input", str(suite), "--allow-unverified"]) == 2

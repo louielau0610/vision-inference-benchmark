@@ -38,6 +38,7 @@ data/
 weights/
 cache/
 .cache/
+outputs/
 *.onnx
 *.onnx.data
 *.trt

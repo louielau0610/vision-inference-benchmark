@@ -18,30 +18,34 @@ Artifact integrity validation depends strictly on the Python standard library �
 ```bash
 pip install --no-deps -e .
 vision-bench provenance --input results/full_gpu
+vision-bench provenance --input results/baseline_stability
+vision-bench provenance --input results/baseline_stability_g6
 # Or directly via stdlib module:
 python -m vision_bench.provenance --input results/full_gpu
 ```
 
-Expected result on a clean checkout (Linux or Windows):
-- `Provenance valid=True manifest=True verified=20/20`
-- `7` experiment groups audited (`exp_a` through `exp_f2`)
+Expected results on a clean checkout (Linux or Windows):
+- `results/full_gpu`: `Provenance valid=True manifest=True verified=20/20` (`7` experiment groups)
+- `results/baseline_stability`: `Provenance valid=True manifest=True verified=9/9` (`exp_g_baseline_stability`)
+- `results/baseline_stability_g6`: `Provenance valid=True manifest=True verified=8/8` (`exp_g6_isolated_residency`)
 - `0` checksum or size errors
 
-### Step 3: Install full runtime dependencies
+### Step 3: Install full runtime dependencies (or use Docker)
+
+For reproducible containerized execution on Linux, see [docs/deployment.md](docs/deployment.md) (`make docker-quickstart` / `make docker-smoke-gpu`). For native Python installs using pinned constraints:
 
 ```bash
 python -m venv .venv
 # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 # Linux / macOS:      source .venv/bin/activate
 
-# GPU environment (adjust CUDA index URL to match your driver):
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
-pip install -e ".[dev,onnx-gpu]"
+# GPU environment (CUDA 12.6 — never mix onnxruntime and onnxruntime-gpu):
+pip install --extra-index-url https://download.pytorch.org/whl/cu126 -c constraints/cuda.txt -e ".[dev,onnx-gpu,telemetry]"
 
 # CPU-only environment:
-# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-# pip install -e ".[dev,onnx]"
+# pip install --extra-index-url https://download.pytorch.org/whl/cpu -c constraints/cpu.txt -e ".[dev,onnx]"
 
+python scripts/check_env_consistency.py --variant auto
 vision-bench doctor
 ```
 
@@ -86,6 +90,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run_all_gpu.ps1 -Onl
 | **Artifact Checksums & Sizes** | Every registered JSON/CSV artifact records exact byte length (`size_bytes`) and `sha256` digest in both `runs/<run_id>/provenance.json` and `suite_manifest.json`. Active per-run copies (`runs/<run_id>/<file>`) are verified to match top-level files byte-for-byte. |
 | **Canonical Text Serialization** | All text outputs (JSON, CSV, Markdown reports, manifests, environment snapshots, resolved configs) are written through `vision_bench.io_utils` in **UTF-8 with explicit LF (`\n`) line endings**. Repository `.gitattributes` enforces `text eol=lf` on all text artifacts and `binary` on PNG/model/archive files so Windows and Linux checkouts yield identical bytes regardless of `core.autocrlf`. |
 | **Cache-Independent COCO Sampling** | Raw COCO 2017 annotations (`instances_val2017.json`) and downloaded images (`images/`) are decoupled from experiment sample selection. New runs use deterministic protocol `coco_val2017_deterministic_v2` (computed directly from annotations, `seed`, `min_boxes_per_image`, and `max_boxes_per_image` with a v2 fingerprint over ordered image IDs and box coordinates) rather than inheriting prior cache prefixes. The exact historical 50-image / 505-region Experiment F2 sample list (`b6c0fc46eada2944`) is preserved as a public frozen manifest at `configs/manifests/coco_val2017_f2_historical_50images.json`. |
+| **Container Build vs. Runtime Provenance** | New container runs record cleanly separated `deployment_context.build_metadata` (`image_tag`, `image_variant`, `base_image`, `constraints_file`, `constraints_sha256`, `build_date_utc`, `source_git_commit`, `source_git_dirty`) baked into `/etc/vision-bench/build-metadata.json` at image build time (without copying `.git`) alongside `deployment_context.runtime_metadata` (`in_container`, `uid`, `gid`, `requested_device`, `effective_device`, `requested_backends`, `effective_backends`, `resolved_packages`). Missing container fields are recorded as `unavailable`/`null` and never fabricated; historical `schema_version = "2.0"` artifacts without `deployment_context` remain fully compatible. |
 | **Historical Result Migration** | Pre-v2 results (Experiments A–D) were migrated into `suite_manifest.json` with unverified historical metadata explicitly tagged `legacy_unknown` (`provenance_origin: "migrated_legacy"`). Historical Windows CRLF bytes in `results/full_gpu/` were normalized to canonical LF via two-phase preflight-then-commit migration while preserving every JSON value, CSV cell, historical timestamp, `legacy_unknown` field, `git_dirty` flag, and superseded run record (`runs/legacy_exp_e_profiling/`) untouched, with pre-migration CRLF digests archived under `canonical_lf_migration`. |
 
 ---

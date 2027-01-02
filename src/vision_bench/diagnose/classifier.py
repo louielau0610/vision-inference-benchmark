@@ -2,7 +2,7 @@
 
 Inspects verified benchmark payloads (both ``vision_bench_v2`` suites A–H and
 ``drosonav_cuda_bench_v1`` suites P1–P2), populates the immutable ``FactRegistry``
-with exact ``artifact@sha256:json_path`` anchors, and emits structured, zero-hallucination
+with exact ``artifact@sha256:json_path`` anchors, and emits structured, evidence-linked
 ``DiagnosticFinding`` records across seven systems engineering root-cause categories.
 """
 
@@ -148,12 +148,12 @@ def _diagnose_exp_e(
                 findings,
                 category=BottleneckCategory.PREPROCESSING_AND_NUMERICAL_PARITY_DRIFT,
                 severity="INFO",
-                title="CPU PIL preprocessing bottleneck isolated; 100% of flips attributed to pixel resampling",
+                title="Preprocessing time and prediction changes across resize and layout variants",
                 summary=(
                     f"CPU preprocessing accounted for {r0['preprocess_share_pct']:.1f}% [{f_pre.fact_id}] of baseline "
                     f"latency ({r0['total_ms_mean']:.1f} ms [{f_base.fact_id}]); moving crops to GPU + channels_last "
-                    f"cut latency to {r3['total_ms_mean']:.1f} ms [{f_opt.fact_id}] ({r3['speedup_vs_baseline']:.2f}× [{f_sp.fact_id}]). "
-                    f"Pairwise 2×2 audits prove {mem_fmt.get('second_flip_count')} additional flips from channels_last [{f_mflips.fact_id}] "
+                    f"changed latency to {r3['total_ms_mean']:.1f} ms [{f_opt.fact_id}] ({r3['speedup_vs_baseline']:.2f}× [{f_sp.fact_id}]). "
+                    f"The 2×2 comparison recorded {mem_fmt.get('second_flip_count')} additional flips from channels_last [{f_mflips.fact_id}] "
                     f"while PIL-vs-GPU resizing flips {ab_ac.get('shared_flip_count')} identical regions (Jaccard={ab_ac.get('jaccard_similarity'):.2f}) [{f_flips.fact_id}][{f_jacc.fact_id}]."
                 ),
                 recommendation="Deploy GPU crop preprocessing + channels_last for throughput, and lock resize antialiasing/interpolation backend when strict Top-1 parity with PIL pipelines is required.",
@@ -259,7 +259,7 @@ def _diagnose_exp_g(
         f_worst = _reg(reg, bundle, art, json_path=f"$.primary_analysis.paired_comparisons.{worst_k}.{field_key}", metric_name="worst_fp32_context_rel_diff_pct", value=worst_v, unit="%")
         f_ns = _reg(reg, bundle, art, json_path="$.primary_analysis.num_sessions", metric_name="exp_g_num_sessions", value=pa.get("num_sessions"), unit="count")
         f_nt = _reg(reg, bundle, art, json_path="$.primary_analysis.total_trials", metric_name="exp_g_total_trials", value=pa.get("total_trials"), unit="count")
-        sev = "VERIFIED_OK" if abs(worst_v) < 5.0 and status == "PASS" else "WARNING"
+        sev = "VERIFIED_OK" if bundle.verified and abs(worst_v) < 5.0 and status == "PASS" else "WARNING"
         _add_finding(
             findings,
             category=BottleneckCategory.BASELINE_INSTABILITY_OR_CONFOUNDING,
@@ -267,8 +267,8 @@ def _diagnose_exp_g(
             title=f"Controlled multi-session FP32 baseline audit: {status}",
             summary=(
                 f"Across {pa.get('num_sessions')} sessions [{f_ns.fact_id}] ({pa.get('total_trials')} trials [{f_nt.fact_id}]), "
-                f"the largest co-resident FP32 context delta was {worst_v:+.2f}% [{f_worst.fact_id}], failing to reproduce "
-                f"the historical cross-context AMP-vs-Cast discrepancy."
+                f"the largest co-resident FP32 context delta was {worst_v:+.2f}% [{f_worst.fact_id}]. "
+                "This comparison covers the measured sessions."
             ),
             recommendation="Anchor adaptive precision speedup claims strictly to matched, telemetry-verified baselines rather than sequential single-session runs.",
             bundle=bundle,
@@ -282,6 +282,16 @@ def _diagnose_exp_g(
         entry = ar.get(mname)
         if not isinstance(entry, dict):
             continue
+        if entry.get("comparability_valid") is False or entry.get("pooled_estimates_status") == "suppressed_non_comparable":
+            continue
+        comparable = (
+            entry.get("comparability_valid") is True
+            and entry.get("comparability_status") == "PASS"
+            and entry.get("pooled_estimates_status") == "valid"
+            and bool(entry.get("sessions"))
+            and entry.get("expected_num_sessions") == len(entry["sessions"])
+            and bool(entry.get("expected_trials_per_session"))
+        )
         sp_raw = entry.get("adaptive_speedup_vs_matched_fp32")
         sp_val = sp_raw.get("point_estimate") if isinstance(sp_raw, dict) else sp_raw
         sp_path = (
@@ -297,17 +307,18 @@ def _diagnose_exp_g(
             if ov is not None:
                 f_ov = _reg(reg, bundle, art, json_path=f"$.adaptive_reevaluation.{mname}.adaptive_overhead_vs_static_pct", metric_name=f"{mname}_adaptive_overhead_pct", value=ov, unit="%")
                 facts.append(f_ov)
-                extra = f" (+{float(ov):.2f}% vs. static BF16 [{f_ov.fact_id}])"
+                extra = f" ({float(ov):+.2f}% vs. static BF16 [{f_ov.fact_id}])"
             _add_finding(
                 findings,
                 category=BottleneckCategory.BASELINE_INSTABILITY_OR_CONFOUNDING,
-                severity="VERIFIED_OK",
-                title=f"Controlled adaptive BF16 AMP speedup verified for {mname}",
+                severity="INFO" if comparable else "WARNING",
+                title=f"Adaptive BF16 timing for {mname}",
                 summary=(
-                    f"Under matched telemetry-verified FP32 baselines, {mname} adaptive BF16 AMP delivers "
-                    f"{float(sp_val):.2f}× speedup [{f_sp.fact_id}]{extra}."
+                    f"The recorded ratio against FP32 was {float(sp_val):.2f}× [{f_sp.fact_id}]{extra}. "
+                    + ("The run reports a passed comparability check." if comparable else
+                       "Cross-session comparability is UNVERIFIABLE because protocol metadata is incomplete.")
                 ),
-                recommendation="Quote controlled matched-baseline speedups and report online timing subsets separately from offline calibration splits.",
+                recommendation="Check session configuration and paired trials before using this estimate.",
                 bundle=bundle,
                 art=art,
                 facts=facts,
@@ -335,26 +346,29 @@ def _diagnose_exp_g6(
                 facts.append(
                     _reg(reg, bundle, art, json_path=f"$.block_paired_comparisons.{comp_name}.paired_t_pvalue", metric_name=f"g6_{comp_name}_pvalue", value=pv, unit="")
                 )
-        min_p = min(pvals) if pvals else 1.0
-        f_minp = _reg(reg, bundle, art, json_path="$.block_paired_comparisons#min_pvalue", metric_name="g6_min_residency_pvalue", value=min_p, unit="")
-        facts.append(f_minp)
-        worst_logit = max(
-            (float(v.get("max_abs_logit_diff", 0.0)) for v in par.values() if isinstance(v, dict)),
-            default=0.0,
-        )
-        f_par = _reg(reg, bundle, art, json_path="$.parity_summary#max_abs_logit_diff", metric_name="g6_max_abs_logit_diff", value=worst_logit, unit="")
-        facts.append(f_par)
+        status = p.get("regression_audit", {}).get("overall_status", "UNKNOWN")
+        note = f"Stability audit {status}."
+        if pvals:
+            note += f" Minimum unadjusted paired-test p={min(pvals):.4g} across the recorded contrasts."
+        else:
+            note += " No paired-test p-values were available."
+        diffs = [v["max_abs_logit_diff"] for v in par.values()
+                 if isinstance(v, dict) and v.get("max_abs_logit_diff") is not None]
+        if diffs:
+            f_par = _reg(reg, bundle, art, json_path="$.parity_summary#max_abs_logit_diff",
+                         metric_name="g6_max_abs_logit_diff", value=max(diffs), unit="")
+            facts.append(f_par)
+            note += f" Largest recorded logit difference={max(diffs):.4g} [{f_par.fact_id}]."
+        refs = " ".join(f"[{f.fact_id}]" for f in facts[2:] if f.metric_name.endswith("_pvalue"))
         _add_finding(
             findings,
             category=BottleneckCategory.INSUFFICIENT_EVIDENCE_OR_SCOPE_LIMIT,
-            severity="INFO",
-            title="Isolated-process memory residency ablation finds no significant latency effect (limited power)",
+            severity="WARNING" if status != "PASS" else "INFO",
+            title="Isolated-process memory residency and latency",
             summary=(
-                f"Across {pids} fresh OS processes [{f_pids.fact_id}] ({nb} balanced blocks [{f_nb.fact_id}]), "
-                f"isolated VRAM residency changes preserved exact bitwise FP32 parity (max logit diff={worst_logit:.1f} [{f_par.fact_id}]) "
-                f"with no statistically significant latency difference (min paired-t p={min_p:.2f} [{f_minp.fact_id}])."
+                f"{pids} processes [{f_pids.fact_id}] in {nb} blocks [{f_nb.fact_id}]. {note} {refs}"
             ),
-            recommendation="Report residency effect as statistically non-significant within n=3 block power rather than claiming zero possible effect under different thermal/VRAM regimes.",
+            recommendation="Check block-level intervals and throttling before attributing latency to residency.",
             bundle=bundle,
             art=art,
             facts=facts,
@@ -391,7 +405,7 @@ def _diagnose_exp_h(
         def_mean = def_summary.get(def_mean_key)
         ro_mean = ro_summary.get(ro_mean_key)
 
-        if bs <= 1 and e_bf16_sp is not None and float(e_bf16_sp) < 0.95 and ro_sp is not None and float(ro_sp) >= 1.5:
+        if ro_cv is not None and ro_vs_bf16 is not None and bs == 1 and e_bf16_sp is not None and float(e_bf16_sp) < 0.95 and ro_sp is not None and float(ro_sp) >= 1.5:
             f_ebf = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].speedups_vs_eager_fp32.eager_bf16_amp.point_estimate", metric_name=f"{model}_B{bs}_eager_bf16_speedup", value=e_bf16_sp, unit="x")
             f_ro = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].speedups_vs_eager_fp32.compile_reduce_overhead_bf16_amp.point_estimate", metric_name=f"{model}_B{bs}_reduce_overhead_speedup", value=ro_sp, unit="x")
             f_ro_bf = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].speedups_vs_eager_bf16.compile_reduce_overhead_bf16_amp.point_estimate", metric_name=f"{model}_B{bs}_reduce_overhead_vs_bf16", value=ro_vs_bf16, unit="x")
@@ -400,21 +414,21 @@ def _diagnose_exp_h(
                 findings,
                 category=BottleneckCategory.LAUNCH_BOUND_DISPATCH,
                 severity="CRITICAL",
-                title=f"Launch-bound dispatch bottleneck on {model} (B={bs}) resolved by Triton + CUDAGraphs",
+                title=f"Possible dispatch overhead on {model} (B={bs})",
                 summary=(
-                    f"At B={bs}, eager BF16 AMP regressed to {float(e_bf16_sp):.2f}× vs. FP32 [{f_ebf.fact_id}] due to host "
-                    f"autocast dispatch overhead. Switching to torch.compile(reduce-overhead) delivered "
+                    f"At B={bs}, eager BF16 AMP regressed to {float(e_bf16_sp):.2f}× vs. FP32 [{f_ebf.fact_id}]. "
+                    f"The reduce-overhead mode delivered "
                     f"{float(ro_sp):.2f}× vs. FP32 [{f_ro.fact_id}] ({float(ro_vs_bf16):.2f}× vs. eager BF16 [{f_ro_bf.fact_id}]) "
                     f"with CV={float(ro_cv):.2f}% [{f_cv.fact_id}]."
                 ),
-                recommendation=f"Enable CUDAGraph-backed compilation (mode='reduce-overhead') for low-batch {model} serving; avoid eager AMP at B=1.",
+                recommendation=f"Profile {model} dispatch and confirm graph capture before attributing the speedup.",
                 bundle=bundle,
                 art=art,
                 facts=[f_ebf, f_ro, f_ro_bf, f_cv],
             )
 
         # 2. Detect compute-bound Triton fusion convergence (B >= 32)
-        if bs >= 32 and def_mean and ro_mean and ro_vs_bf16 and float(ro_vs_bf16) >= 1.10:
+        if ro_sp is not None and bs >= 32 and def_mean and ro_mean and ro_vs_bf16 and float(ro_vs_bf16) >= 1.10:
             gap_pct = abs(float(def_mean) - float(ro_mean)) / float(ro_mean) * 100.0
             if gap_pct <= 5.0:
                 f_dm = _reg(reg, bundle, art, json_path=f"$.blocks[{b_idx}].mode_summaries.compile_default_bf16_amp.{def_mean_key}", metric_name=f"{model}_B{bs}_compile_default_ms", value=def_mean, unit="ms")
@@ -426,12 +440,12 @@ def _diagnose_exp_h(
                     findings,
                     category=BottleneckCategory.COMPUTE_FUSION_BOUND,
                     severity="INFO",
-                    title=f"Compute-bound Triton fusion dominates {model} at B={bs}",
+                    title=f"Similar compiled latencies on {model} at B={bs}",
                     summary=(
                         f"At B={bs}, compile_default ({float(def_mean):.1f} ms [{f_dm.fact_id}]) and reduce-overhead "
-                        f"({float(ro_mean):.1f} ms [{f_rm.fact_id}]) converge within {gap_pct:.2f}% [{f_gap.fact_id}] while beating eager BF16 by "
-                        f"{float(ro_vs_bf16):.2f}× [{f_bf.fact_id}] ({float(ro_sp):.2f}× vs. FP32 [{f_sp.fact_id}]), confirming "
-                        f"Triton operator fusion drives the steady-state gain."
+                        f"({float(ro_mean):.1f} ms [{f_rm.fact_id}]) converge within {gap_pct:.2f}% [{f_gap.fact_id}] with reduce-overhead reaching "
+                        f"{float(ro_vs_bf16):.2f}× vs. eager BF16 [{f_bf.fact_id}] ({float(ro_sp):.2f}× vs. FP32 [{f_sp.fact_id}]). "
+                        f"The comparison does not isolate fusion."
                     ),
                     recommendation=f"At B={bs}, compile_default delivers nearly all steady-state benefit if dynamic batch shapes preclude CUDAGraph capture.",
                     bundle=bundle,
@@ -468,9 +482,9 @@ def _diagnose_exp_h(
                 clk = te.get("sm_clock_mhz_mean")
                 if lat >= 1.5 * med_lat and util is not None and float(util) < 65.0:
                     other_pwrs = [
-                        float(x.get("telemetry", {}).get("power_draw_w_mean"))
+                        float((x.get("telemetry") or {}).get("power_draw_w_mean"))
                         for _, x in m_trials
-                        if x is not tr and x.get("telemetry", {}).get("power_draw_w_mean") is not None
+                        if x is not tr and (x.get("telemetry") or {}).get("power_draw_w_mean") is not None
                     ]
                     med_pwr = statistics.median(other_pwrs) if other_pwrs else None
                     if med_pwr is None or (pwr is not None and float(pwr) < 0.78 * med_pwr):
@@ -484,32 +498,32 @@ def _diagnose_exp_h(
                             findings,
                             category=BottleneckCategory.HOST_SUBMISSION_STARVATION,
                             severity="WARNING",
-                            title=f"Host/OS submission starvation isolated in {model} B={bs} {mname}",
+                            title=f"Possible host submission delay in {model} B={bs} {mname}",
                             summary=(
                                 f"Trial latency spiked to {lat:.1f} ms [{f_lat.fact_id}] vs. median {med_lat:.1f} ms [{f_med.fact_id}] "
                                 f"while SM clock remained high ({float(clk):.0f} MHz [{f_clk.fact_id}]) and GPU utilization/power fell "
-                                f"to {float(util):.1f}% [{f_util.fact_id}] / {float(pwr):.1f} W [{f_pwr.fact_id}] — proving host dispatch "
-                                f"starvation rather than GPU thermal throttling."
+                                f"to {float(util):.1f}% [{f_util.fact_id}] / {float(pwr):.1f} W [{f_pwr.fact_id}]. "
+                                f"Sampled telemetry alone cannot identify the cause."
                             ),
-                            recommendation="Use CUDAGraph-backed execution (reduce-overhead) to bypass per-operator host/WDDM submission stalls and retain raw outlier trials transparently.",
+                            recommendation="Compare host launch and GPU execution traces for the outlier. Retain the trial.",
                             bundle=bundle,
                             art=art,
                             facts=[f_lat, f_med, f_clk, f_util, f_pwr],
                         )
                         break
 
-    if thermal_blocks and max_temp_overall >= 78.0 and max_temp_path:
+    if thermal_blocks and max_temp_path:
         f_temp = _reg(reg, bundle, art, json_path=max_temp_path, metric_name="exp_h_peak_gpu_temp_c", value=max_temp_overall, unit="°C")
         _add_finding(
             findings,
             category=BottleneckCategory.THERMAL_OR_POWER_THROTTLING,
             severity="INFO",
-            title="Active thermal/power throttling observed during sustained GPU blocks",
+            title="Thermal slowdown flags were recorded",
             summary=(
                 f"NVML telemetry recorded peak GPU temperature {max_temp_overall:.0f} °C [{f_temp.fact_id}] with "
                 f"thermal/power slowdown flags across sustained blocks ({', '.join(thermal_blocks)})."
             ),
-            recommendation="Keep balanced randomized-block ordering across modes so thermal drift affects all compared configurations symmetrically.",
+            recommendation="Keep balanced randomized-block ordering across modes and check per-mode clock and temperature distributions.",
             bundle=bundle,
             art=art,
             facts=[f_temp],
@@ -543,7 +557,7 @@ def _diagnose_drosonav_p1(
             findings,
             category=BottleneckCategory.LAUNCH_BOUND_DISPATCH,
             severity="CRITICAL",
-            title=f"Extreme tiny-tensor launch bottleneck on DrosoNav B={bs} collapsed by Triton + Static CUDAGraph",
+            title=f"DrosoNav B={bs} dispatch and graph timing",
             summary=(
                 f"DrosoNav single-step B={bs} inference dispatches {kf.get('eager_aten_dispatch_calls')} eager aten ops [{f_aten.fact_id}] "
                 f"({v0['pipelined_cuda_event']['mean_us']:.1f} µs [{f_v0.fact_id}]). Unfused ATen CUDAGraph reaches "
@@ -553,7 +567,7 @@ def _diagnose_drosonav_p1(
                 f"{v4['speedup_pipelined_vs_aten_graph']['point_estimate']:.2f}× vs. ATen CUDAGraph [{f_sp_g.fact_id}], "
                 f"50-step max diff={v4['parity_50step']['max_abs_command_diff']:.2e} [{f_diff.fact_id}])."
             ),
-            recommendation="Use StaticPolicyGraphRunner(mode='triton_cuda_graph') for sub-millisecond closed-loop control on Linux CUDA.",
+            recommendation="Measure closed-loop latency separately from pipelined GPU event timing.",
             bundle=bundle,
             art=art,
             facts=[f_aten, f_trit, f_v0, f_v1, f_v4, f_sp_e, f_sp_g, f_diff],

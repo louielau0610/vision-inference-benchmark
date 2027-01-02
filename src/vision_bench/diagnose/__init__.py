@@ -1,6 +1,6 @@
-"""Evidence-grounded agentic performance diagnostics (`vision-bench diagnose`).
+"""Evidence-grounded performance diagnostics (`vision-bench diagnose`).
 
-Three-layer zero-hallucination diagnostic pipeline (pure Python stdlib):
+Three-layer evidence-linked diagnostic pipeline (pure Python stdlib):
 1. Cryptographic Provenance Sandbox (``sandbox.py``) — rejects tampered or unverified suites.
 2. Deterministic Systems Bottleneck Classifier (``classifier.py``) — extracts cited facts & findings.
 3. Synthesizer + Post-Generation Numeric & Citation Verifier (``synthesizer.py``, ``verifier.py``).

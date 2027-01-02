@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import matplotlib as mpl
-import matplotlib.pyplot as plt
+
+# Configure headless-safe backend BEFORE importing pyplot so Linux containers without DISPLAY never fail.
+if not os.environ.get("MPLBACKEND"):
+    mpl.use("Agg")
+
+import matplotlib.pyplot as plt  # noqa: E402
 
 # Okabe-Ito colorblind-safe publication palette
 PALETTE: dict[str, str] = {

@@ -44,6 +44,7 @@ from vision_bench.metrics.stability import (
     fit_exploratory_latency_regression,
     flag_outliers_and_sensitivity,
     summarize_stability_series,
+    validate_adaptive_reeval_sessions,
 )
 from vision_bench.metrics.timing import (
     configure_tf32,
@@ -54,7 +55,11 @@ from vision_bench.metrics.timing import (
     set_deterministic_seed,
 )
 from vision_bench.models.registry import LoadedModel, describe_model_metadata, load_model
-from vision_bench.provenance import fingerprint_strings
+from vision_bench.provenance import (
+    ARRAY_FINGERPRINT_FORMAT_V2,
+    fingerprint_ndarray,
+    fingerprint_strings,
+)
 from vision_bench.telemetry import (
     TelemetryCollector,
     audit_telemetry_completeness,
@@ -482,6 +487,33 @@ def _attach_telemetry(
     return rec
 
 
+def _finalize_telemetry(
+    trials: list[dict[str, Any]],
+    collector: TelemetryCollector | None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Stop collector first, then recompute trial windows only when stop completed cleanly."""
+    if collector is None:
+        for tr in trials:
+            tr.setdefault("telemetry", None)
+        return None, []
+    summary_obj = collector.stop()
+    summary = summary_obj.to_dict()
+    if summary_obj.stop_timed_out or not collector.can_finalize:
+        logger.warning(
+            "Skipping trial telemetry finalization because collector stop did not complete cleanly (%s).",
+            summary_obj.stop_status,
+        )
+        for tr in trials:
+            tel = tr.get("telemetry")
+            if isinstance(tel, dict):
+                tel["coverage_ok"] = False
+                tel["coverage_quality"] = "incomplete_stop_timeout"
+    else:
+        collector.finalize_trial_windows(trials)
+    samples = [s.to_dict() for s in collector.samples]
+    return summary, samples
+
+
 def _make_collector(cfg: BaselineStabilityConfig, device: torch.device) -> TelemetryCollector | None:
     if not cfg.telemetry_enabled:
         return None
@@ -646,10 +678,7 @@ def _run_core_session_inprocess(
                 trials.append(rec)
                 exec_pos += 1
     finally:
-        telemetry_summary = collector.stop().to_dict() if collector is not None else None
-        telemetry_samples = (
-            [s.to_dict() for s in collector.samples] if collector is not None else []
-        )
+        telemetry_summary, telemetry_samples = _finalize_telemetry(trials, collector)
         for h in handles.values():
             h.cleanup()
         del batches_dev, loaded
@@ -797,8 +826,7 @@ def _run_adaptive_reeval_session_inprocess(
                 trials.append(rec)
                 exec_pos += 1
     finally:
-        telemetry_summary = collector.stop().to_dict() if collector is not None else None
-        telemetry_samples = [s.to_dict() for s in collector.samples] if collector is not None else []
+        telemetry_summary, telemetry_samples = _finalize_telemetry(trials, collector)
         engine.cleanup()
         del batches_dev, loaded
         gc.collect()
@@ -826,6 +854,7 @@ def _run_adaptive_reeval_session_inprocess(
         "batch_size": batch_size,
         "low_precision": low_precision,
         "margin_threshold": margin_threshold,
+        "expected_trials_per_session": int(num_trials),
         "tf32_state": tf32_state,
         "timing_subset_fingerprint": subset["timing_subset_fingerprint"],
         "reliability_250": reliability_250,
@@ -927,8 +956,7 @@ def _run_timing_methodology_study(
                 trials.append(rec)
                 pos += 1
     finally:
-        telem_sum = collector.stop().to_dict() if collector is not None else None
-        telem_samples = [s.to_dict() for s in collector.samples] if collector is not None else []
+        telem_sum, telem_samples = _finalize_telemetry(trials, collector)
         handle.cleanup()
         del batches_dev, batches_cpu
         gc.collect()
@@ -1137,8 +1165,7 @@ def _run_workload_history_study(
                 }
             history_results[direction] = dir_summary
     finally:
-        telem_sum = collector.stop().to_dict() if collector is not None else None
-        telem_samples = [s.to_dict() for s in collector.samples] if collector is not None else []
+        telem_sum, telem_samples = _finalize_telemetry(all_trials, collector)
         del batches_dev
         gc.collect()
         if device.type == "cuda":
@@ -1414,6 +1441,166 @@ def _aggregate_multisession_core(
         "exploratory_regression": exploratory_reg,
         "parity_checks": merged_parity,
         "regression_audit": regression_audit,
+    }
+
+
+def _aggregate_adaptive_reevaluation(
+    rm_sessions: list[dict[str, Any]],
+    *,
+    model_name: str,
+    batch_size: int,
+    low_precision: str,
+    margin_threshold: float,
+    expected_num_sessions: int | None = None,
+    expected_trials_per_session: int | None = None,
+    require_strict_fp32: bool = True,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Validate cross-session comparability and aggregate controlled adaptive re-evaluation.
+
+    Enforces strict FP32 protocol (`tf32_matmul_allowed == False` and `tf32_cudnn_allowed == False`),
+    exact expected session count, and exact per-policy `range(expected_trials_per_session)` coverage
+    while strictly separating configuration/pairing comparability (`comparability_valid`) from
+    observed reliability consistency (`reliability_consistency`). When `comparability_valid`
+    is False, pooled policy summaries, speedups, confidence intervals, and paired statistics
+    are suppressed (`None`) and forbidden from being emitted as valid formal results.
+    """
+    comp_audit = validate_adaptive_reeval_sessions(
+        rm_sessions,
+        expected_model=model_name,
+        expected_batch_size=batch_size,
+        expected_low_precision=low_precision,
+        expected_margin_threshold=margin_threshold,
+        expected_num_sessions=expected_num_sessions,
+        expected_trials_per_session=expected_trials_per_session,
+        require_strict_fp32=require_strict_fp32,
+    )
+    comparability_valid = bool(comp_audit["comparability_valid"])
+    rel_consistency = comp_audit["reliability_consistency"]
+
+    per_sess_rel: dict[str, Any] = {}
+    per_sess_fp: dict[str, Any] = {}
+    per_sess_tf32: dict[str, Any] = {}
+    rm_trials: list[dict[str, Any]] = []
+    for idx, s in enumerate(rm_sessions):
+        if not isinstance(s, dict):
+            continue
+        raw_sid = s.get("session_id")
+        key = str(raw_sid) if isinstance(raw_sid, str) and raw_sid.strip() else f"session_index_{idx}"
+        if key in per_sess_fp:
+            key = f"{key}__dup{idx}"
+        per_sess_rel[key] = s.get("reliability_250")
+        per_sess_fp[key] = s.get("timing_subset_fingerprint")
+        per_sess_tf32[key] = s.get("tf32_state")
+        if isinstance(s.get("trials"), list):
+            rm_trials.extend(s["trials"])
+
+    first_valid_fp = next(
+        (v for v in per_sess_fp.values() if isinstance(v, str) and v.strip()),
+        None,
+    )
+    first_valid_rel = next(
+        (v for v in per_sess_rel.values() if isinstance(v, dict) and v),
+        None,
+    )
+
+    static_key = f"static_{low_precision}"
+    adapt_key = f"adaptive_{low_precision}_margin_{float(margin_threshold):g}"
+
+    base_payload: dict[str, Any] = {
+        "model": model_name,
+        "batch_size": batch_size,
+        "low_precision": low_precision,
+        "margin_threshold": margin_threshold,
+        "num_sessions": len(rm_sessions),
+        "expected_num_sessions": expected_num_sessions,
+        "expected_trials_per_session": expected_trials_per_session,
+        "timing_subset_fingerprint": first_valid_fp,
+        "per_session_fingerprints": per_sess_fp,
+        "per_session_tf32_state": per_sess_tf32,
+        "comparability_valid": comparability_valid,
+        "comparability_status": comp_audit["status"],
+        "comparability_audit": comp_audit,
+        "comparability_discrepancies": comp_audit["discrepancies"],
+        "reliability_consistency": rel_consistency,
+        "cross_session_reliability_consistent": rel_consistency["consistent"],
+        "scope_note": (
+            "Online latency, fallback rate, and ground-truth Top-1 accuracy here reflect "
+            "the 250-image held-out timing subset; full held-out offline reliability "
+            "(n=2,747) remains in historical Experiment F and is never merged with n=250."
+        ),
+        "reliability_250": first_valid_rel,
+        "per_session_reliability_250": per_sess_rel,
+    }
+
+    if not comparability_valid:
+        return {
+            **base_payload,
+            "pooled_estimates_status": "suppressed_non_comparable",
+            "pooled_estimates_suppression_reason": (
+                "Cross-session configuration comparability or per-policy trial pairing validation "
+                "failed; pooled policy summaries, speedups, confidence intervals, and paired "
+                "statistics are suppressed and must not be reported as valid formal results."
+            ),
+            "policy_summaries": None,
+            "static_speedup_vs_matched_fp32": None,
+            "static_speedup_ci95": None,
+            "adaptive_speedup_vs_matched_fp32": None,
+            "adaptive_speedup_ci95": None,
+            "speedup_ci_estimator": None,
+            "adaptive_overhead_vs_static_ms": None,
+            "adaptive_overhead_vs_static_pct": None,
+            "paired_static_vs_fp32": None,
+            "paired_adaptive_vs_fp32": None,
+            "paired_adaptive_vs_static": None,
+            "per_session_trials": rm_trials,
+            "sessions": rm_sessions,
+        }
+
+    pol_names = sorted({tr["policy"] for tr in rm_trials})
+    pol_summaries = {
+        pn: summarize_stability_series(
+            [float(tr["latency_ms"]) for tr in rm_trials if tr["policy"] == pn], seed=seed
+        ).to_dict()
+        for pn in pol_names
+    }
+    fp32_mean = pol_summaries["strict_fp32"]["mean"]
+    static_mean = pol_summaries[static_key]["mean"]
+    adapt_mean = pol_summaries[adapt_key]["mean"]
+
+    def _sess_pairs(ref_p: str, cand_p: str) -> dict[str, tuple[list[float], list[float]]]:
+        out_p: dict[str, tuple[list[float], list[float]]] = {}
+        for s in rm_sessions:
+            rmap = {tr["trial_index"]: float(tr["latency_ms"]) for tr in s["trials"] if tr["policy"] == ref_p}
+            cmap = {tr["trial_index"]: float(tr["latency_ms"]) for tr in s["trials"] if tr["policy"] == cand_p}
+            common = sorted(set(rmap.keys()) & set(cmap.keys()))
+            if common:
+                out_p[s["session_id"]] = ([rmap[i] for i in common], [cmap[i] for i in common])
+        return out_p
+
+    static_sp_ci = block_bootstrap_paired_ratio_ci(
+        _sess_pairs("strict_fp32", static_key), invert_for_speedup=True, seed=seed
+    )
+    adapt_sp_ci = block_bootstrap_paired_ratio_ci(
+        _sess_pairs("strict_fp32", adapt_key), invert_for_speedup=True, seed=seed
+    )
+
+    return {
+        **base_payload,
+        "pooled_estimates_status": "valid",
+        "policy_summaries": pol_summaries,
+        "static_speedup_vs_matched_fp32": (fp32_mean / static_mean) if static_mean > 0 else 1.0,
+        "static_speedup_ci95": [static_sp_ci["ci95_low"], static_sp_ci["ci95_high"]],
+        "adaptive_speedup_vs_matched_fp32": (fp32_mean / adapt_mean) if adapt_mean > 0 else 1.0,
+        "adaptive_speedup_ci95": [adapt_sp_ci["ci95_low"], adapt_sp_ci["ci95_high"]],
+        "speedup_ci_estimator": adapt_sp_ci["estimator"],
+        "adaptive_overhead_vs_static_ms": adapt_mean - static_mean,
+        "adaptive_overhead_vs_static_pct": ((adapt_mean - static_mean) / static_mean * 100.0) if static_mean > 0 else 0.0,
+        "paired_static_vs_fp32": block_bootstrap_paired_diff(_sess_pairs("strict_fp32", static_key), seed=seed),
+        "paired_adaptive_vs_fp32": block_bootstrap_paired_diff(_sess_pairs("strict_fp32", adapt_key), seed=seed),
+        "paired_adaptive_vs_static": block_bootstrap_paired_diff(_sess_pairs(static_key, adapt_key), seed=seed),
+        "per_session_trials": rm_trials,
+        "sessions": rm_sessions,
     }
 
 
@@ -1772,80 +1959,17 @@ def run_experiment_g(
                     )
                 rm_sessions.append(sr)
 
-            rm_trials = [tr for s in rm_sessions for tr in s["trials"]]
-            pol_names = sorted({tr["policy"] for tr in rm_trials})
-            pol_summaries = {
-                pn: summarize_stability_series(
-                    [float(tr["latency_ms"]) for tr in rm_trials if tr["policy"] == pn], seed=seed
-                ).to_dict()
-                for pn in pol_names
-            }
-            fp32_mean = pol_summaries["strict_fp32"]["mean"]
-            static_key = f"static_{cfg.adaptive_low_precision}"
-            adapt_key = f"adaptive_{cfg.adaptive_low_precision}_margin_{cfg.adaptive_margin_threshold:g}"
-            static_mean = pol_summaries[static_key]["mean"]
-            adapt_mean = pol_summaries[adapt_key]["mean"]
-
-            # Stratified paired diffs across sessions
-            def _sess_pairs(
-                ref_p: str,
-                cand_p: str,
-                _sessions: list[dict[str, Any]] = rm_sessions,
-            ) -> dict[str, tuple[list[float], list[float]]]:
-                out_p: dict[str, tuple[list[float], list[float]]] = {}
-                for s in _sessions:
-                    rmap = {tr["trial_index"]: float(tr["latency_ms"]) for tr in s["trials"] if tr["policy"] == ref_p}
-                    cmap = {tr["trial_index"]: float(tr["latency_ms"]) for tr in s["trials"] if tr["policy"] == cand_p}
-                    common = sorted(set(rmap.keys()) & set(cmap.keys()))
-                    if common:
-                        out_p[s["session_id"]] = ([rmap[i] for i in common], [cmap[i] for i in common])
-                return out_p
-
-            static_sp_ci = block_bootstrap_paired_ratio_ci(
-                _sess_pairs("strict_fp32", static_key), invert_for_speedup=True, seed=seed
+            adaptive_reeval[rm] = _aggregate_adaptive_reevaluation(
+                rm_sessions,
+                model_name=rm,
+                batch_size=cfg.primary_batch_size,
+                low_precision=cfg.adaptive_low_precision,
+                margin_threshold=cfg.adaptive_margin_threshold,
+                expected_num_sessions=cfg.num_sessions,
+                expected_trials_per_session=cfg.trials_per_session,
+                require_strict_fp32=True,
+                seed=seed,
             )
-            adapt_sp_ci = block_bootstrap_paired_ratio_ci(
-                _sess_pairs("strict_fp32", adapt_key), invert_for_speedup=True, seed=seed
-            )
-            per_sess_rel = {s["session_id"]: s["reliability_250"] for s in rm_sessions}
-            per_sess_fp = {s["session_id"]: s["timing_subset_fingerprint"] for s in rm_sessions}
-            per_sess_tf32 = {s["session_id"]: s["tf32_state"] for s in rm_sessions}
-            fp_all_equal = len(set(per_sess_fp.values())) == 1
-            rel_all_equal = len(
-                {json.dumps(v, sort_keys=True) for v in per_sess_rel.values()}
-            ) == 1
-
-            adaptive_reeval[rm] = {
-                "model": rm,
-                "batch_size": cfg.primary_batch_size,
-                "low_precision": cfg.adaptive_low_precision,
-                "margin_threshold": cfg.adaptive_margin_threshold,
-                "num_sessions": len(rm_sessions),
-                "timing_subset_fingerprint": rm_sessions[0]["timing_subset_fingerprint"],
-                "per_session_fingerprints": per_sess_fp,
-                "per_session_tf32_state": per_sess_tf32,
-                "cross_session_reliability_consistent": bool(fp_all_equal and rel_all_equal),
-                "scope_note": (
-                    "Online latency, fallback rate, and ground-truth Top-1 accuracy here reflect "
-                    "the 250-image held-out timing subset; full held-out offline reliability "
-                    "(n=2,747) remains in historical Experiment F and is never merged with n=250."
-                ),
-                "policy_summaries": pol_summaries,
-                "reliability_250": rm_sessions[0]["reliability_250"],
-                "per_session_reliability_250": per_sess_rel,
-                "static_speedup_vs_matched_fp32": (fp32_mean / static_mean) if static_mean > 0 else 1.0,
-                "static_speedup_ci95": [static_sp_ci["ci95_low"], static_sp_ci["ci95_high"]],
-                "adaptive_speedup_vs_matched_fp32": (fp32_mean / adapt_mean) if adapt_mean > 0 else 1.0,
-                "adaptive_speedup_ci95": [adapt_sp_ci["ci95_low"], adapt_sp_ci["ci95_high"]],
-                "speedup_ci_estimator": adapt_sp_ci["estimator"],
-                "adaptive_overhead_vs_static_ms": adapt_mean - static_mean,
-                "adaptive_overhead_vs_static_pct": ((adapt_mean - static_mean) / static_mean * 100.0) if static_mean > 0 else 0.0,
-                "paired_static_vs_fp32": block_bootstrap_paired_diff(_sess_pairs("strict_fp32", static_key), seed=seed),
-                "paired_adaptive_vs_fp32": block_bootstrap_paired_diff(_sess_pairs("strict_fp32", adapt_key), seed=seed),
-                "paired_adaptive_vs_static": block_bootstrap_paired_diff(_sess_pairs(static_key, adapt_key), seed=seed),
-                "per_session_trials": rm_trials,
-                "sessions": rm_sessions,
-            }
 
     # Build flat summary records for CSV export via runner.py
     flat_records: list[dict[str, Any]] = []
@@ -2098,7 +2222,9 @@ def _run_g6_isolated_condition_inprocess(
         assert parity_logits is not None
         if logits_out_path is not None:
             np.save(logits_out_path, parity_logits)
-        logits_sha256 = fingerprint_strings([parity_logits.tobytes().hex()[:64]])
+        logits_sha256 = fingerprint_ndarray(parity_logits)
+        logits_shape = list(parity_logits.shape)
+        logits_dtype = str(parity_logits.dtype)
         mem_lifecycle["after_warmup"] = _snapshot_vram(device, collector)
 
         # Timed measurement trials (whole-pass CUDA Event T2 + synchronized wall-clock T3)
@@ -2124,8 +2250,9 @@ def _run_g6_isolated_condition_inprocess(
             rec["execution_position"] = trial_idx
             rec["elapsed_s"] = rec["start_mono"] - session_t0
             trials.append(rec)
-
-        # Checkpoint 6: Peak memory observed during timed trials (PyTorch + NVML)
+    finally:
+        telemetry_summary, telemetry_samples = _finalize_telemetry(trials, collector)
+        # Checkpoint 6: Peak memory observed during timed trials (PyTorch + finalized post-stop NVML windows)
         peak_alloc_timed = max((float(tr["peak_memory_mb"]) for tr in trials), default=0.0)
         peak_res_timed = max((float(tr["peak_reserved_mb"]) for tr in trials), default=0.0)
         nvml_used_vals = [
@@ -2144,9 +2271,6 @@ def _run_g6_isolated_condition_inprocess(
             "nvml_device_used_mb_max": round(max(nvml_used_vals), 4) if nvml_used_vals else None,
             "nvml_device_free_mb_min": round(min(nvml_free_vals), 4) if nvml_free_vals else None,
         }
-    finally:
-        telemetry_summary = collector.stop().to_dict() if collector is not None else None
-        telemetry_samples = [s.to_dict() for s in collector.samples] if collector is not None else []
         if engine is not None:
             engine.cleanup()
         del fp32_model, extra_resident, batches_dev, loaded
@@ -2196,6 +2320,9 @@ def _run_g6_isolated_condition_inprocess(
         "warmup_ms": warmup_ms,
         "process_trial_summary": summarize_stability_series(lat_vals, seed=session_seed).to_dict(),
         "logits_fingerprint": logits_sha256,
+        "logits_fingerprint_format": ARRAY_FINGERPRINT_FORMAT_V2,
+        "logits_shape": logits_shape,
+        "logits_dtype": logits_dtype,
         "trials": trials,
         "telemetry_summary": telemetry_summary,
         "telemetry_completeness": audit_telemetry_completeness(

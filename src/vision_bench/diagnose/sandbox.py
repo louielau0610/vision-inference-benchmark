@@ -12,6 +12,7 @@ explicitly requested for diagnostic-only inspection, which taints every output).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -185,6 +186,32 @@ class VerifiedSuiteBundle:
         }
 
 
+def _inside(root: Path, relative: str) -> Path:
+    path = root / relative
+    if Path(relative).is_absolute() or not path.resolve().is_relative_to(root.resolve()):
+        raise ProvenanceRejectionError(root, [f"Artifact path outside the suite: {relative}"])
+    return path
+
+
+def _check_paths(root: Path, manifest: dict[str, Any]) -> None:
+    """Reject out-of-suite paths before the shared validator opens any artifacts."""
+    entries = manifest.get("experiments", {})
+    if not isinstance(entries, dict):
+        raise ProvenanceRejectionError(root, ["Invalid experiment index"])
+    for entry in entries.values():
+        if not isinstance(entry, dict):
+            raise ProvenanceRejectionError(root, ["Invalid experiment entry"])
+        for key in ("primary_artifact", "provenance_path"):
+            if entry.get(key):
+                _inside(root, str(entry[key]))
+        run = root / "runs" / str(entry.get("run_id", ""))
+        for item in entry.get("artifacts", []):
+            if isinstance(item, dict):
+                _inside(root, str(item.get("relative_path", "")))
+                if item.get("run_relative_path"):
+                    _inside(root, str((run / item["run_relative_path"]).relative_to(root)))
+
+
 def _validate_drosonav_manifest(suite_dir: Path) -> tuple[bool, list[str], dict[str, Any], int, int]:
     manifest_path = suite_dir / DROSONAV_MANIFEST_FILENAME
     errors: list[str] = []
@@ -228,7 +255,7 @@ def _validate_drosonav_manifest(suite_dir: Path) -> tuple[bool, list[str], dict[
         if not isinstance(sha, str) or not _SHA256_RE.match(sha):
             errors.append(f"Invalid sha256 for {rel}: {sha!r}")
             continue
-        fp = suite_dir / rel
+        fp = _inside(suite_dir, rel)
         if not fp.is_file():
             errors.append(f"Missing registered artifact: {rel}")
             continue
@@ -269,11 +296,17 @@ def load_verified_suite_sandbox(
 
     # Schema 1: vision-inference-benchmark suite_manifest.json
     if has_vb:
+        try:
+            manifest = json.loads(_inside(root, SUITE_MANIFEST_FILENAME).read_bytes())
+            if not isinstance(manifest, dict):
+                raise ValueError("expected a JSON object")
+            _check_paths(root, manifest)
+        except (ValueError, OSError, TypeError) as exc:
+            raise ProvenanceRejectionError(root, [f"Cannot read suite manifest: {exc}"]) from exc
         audit = validate_suite_manifest(root)
         if not audit.is_valid and not allow_unverified:
             raise ProvenanceRejectionError(root, audit.errors or ["Suite manifest integrity check failed"])
 
-        manifest = json.loads((root / SUITE_MANIFEST_FILENAME).read_text(encoding="utf-8"))
         experiments = manifest.get("experiments", {})
         loaded_artifacts: dict[str, VerifiedArtifactPayload] = {}
         git_commits: dict[str, str | None] = {}
@@ -281,26 +314,32 @@ def load_verified_suite_sandbox(
         for exp_name, exp_entry in sorted(experiments.items()):
             if not isinstance(exp_entry, dict):
                 continue
-            if exp_entry.get("status") != "completed" and not allow_unverified:
+            if exp_entry.get("status") != "completed":
                 continue
             run_id = str(exp_entry.get("run_id") or exp_entry.get("active_run_id") or "")
             primary = exp_entry.get("primary_artifact")
             git_commits[exp_name] = exp_entry.get("git_commit")
             if not isinstance(primary, str) or not primary:
                 continue
-            art_path = root / primary
+            art_path = _inside(root, primary)
             if not art_path.is_file():
-                continue
+                raise ProvenanceRejectionError(root, [f"Missing primary artifact: {primary}"])
             # Find registered sha256/size_bytes from manifest artifact list
             art_sha = ""
             art_sz = art_path.stat().st_size
             for art in exp_entry.get("artifacts", []):
-                if isinstance(art, dict) and art.get("relative_path") == primary:
+                if isinstance(art, dict) and art.get("relative_path") == primary and art.get("role") == "raw_json":
                     art_sha = str(art.get("sha256") or "")
                     art_sz = int(art.get("size_bytes") or art_sz)
                     break
+            if not art_sha:
+                raise ProvenanceRejectionError(root, [f"Unregistered primary artifact: {primary}"])
+            raw = art_path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if (audit.is_valid or not allow_unverified) and (art_sz != len(raw) or art_sha != digest):
+                raise ProvenanceRejectionError(root, [f"Primary artifact changed during verification: {primary}"])
             try:
-                payload = json.loads(art_path.read_text(encoding="utf-8"))
+                payload = json.loads(raw)
             except Exception as exc:
                 if not allow_unverified:
                     raise ProvenanceRejectionError(root, [f"Failed reading verified JSON {primary}: {exc}"]) from exc
@@ -310,8 +349,8 @@ def load_verified_suite_sandbox(
                     experiment_name=exp_name,
                     run_id=run_id,
                     relative_path=primary,
-                    sha256=art_sha or sha256_file(art_path),
-                    size_bytes=art_sz,
+                    sha256=digest,
+                    size_bytes=len(raw),
                     payload=payload,
                 )
 
@@ -336,6 +375,7 @@ def load_verified_suite_sandbox(
         )
 
     # Schema 2: DrosoNav provenance_manifest.json
+    _inside(root, DROSONAV_MANIFEST_FILENAME)
     ok, errs, manifest, verified_n, total_n = _validate_drosonav_manifest(root)
     if not ok and not allow_unverified:
         raise ProvenanceRejectionError(root, errs)
@@ -351,11 +391,15 @@ def load_verified_suite_sandbox(
         rel = str(entry.get("relative_path") or "")
         if role not in {"p1_raw_json", "p2_raw_json"} or not rel:
             continue
-        fp = root / rel
+        fp = _inside(root, rel)
         if not fp.is_file():
             continue
+        raw = fp.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if (ok or not allow_unverified) and digest != entry.get("sha256"):
+            raise ProvenanceRejectionError(root, [f"Artifact changed during verification: {rel}"])
         try:
-            payload = json.loads(fp.read_text(encoding="utf-8"))
+            payload = json.loads(raw)
         except Exception as exc:
             if not allow_unverified:
                 raise ProvenanceRejectionError(root, [f"Failed reading {rel}: {exc}"]) from exc
@@ -366,11 +410,13 @@ def load_verified_suite_sandbox(
             experiment_name=exp_key,
             run_id=run_id,
             relative_path=rel,
-            sha256=str(entry.get("sha256") or sha256_file(fp)),
-            size_bytes=int(entry.get("size_bytes") or fp.stat().st_size),
+            sha256=digest,
+            size_bytes=len(raw),
             payload=payload,
         )
 
+    if not loaded_artifacts:
+        raise ProvenanceRejectionError(root, ["No supported DrosoNav primary artifacts"])
     warnings: list[str] = []
     if manifest.get("git_dirty") is True:
         warnings.append(f"DrosoNav benchmark run {run_id} executed on a dirty git working tree.")

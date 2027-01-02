@@ -3,7 +3,7 @@
 Evaluates PyTorch Eager (strict FP32 and BF16 AMP) against native Linux TorchInductor /
 Triton `torch.compile` (`mode="default"` and `mode="reduce-overhead"` with CUDAGraph trees)
 with explicit separation of cold compile overhead vs. steady-state throughput, paired
-ratio-of-means 95% CIs, exact numerical parity, and full raw 100 ms NVML telemetry.
+ratio-of-means 95% CIs, numerical comparisons, and full raw 100 ms NVML telemetry.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import torch.nn as nn
 from vision_bench.benchmarks.exp_g_stability import (
     _attach_telemetry,
     _balanced_block_schedule,
+    _finalize_telemetry,
     _load_exp_f_timing_subset,
     _partition_batches,
     run_pass_three_timings,
@@ -36,6 +37,7 @@ from vision_bench.metrics.stability import (
 )
 from vision_bench.metrics.timing import configure_tf32, cuda_sync, set_deterministic_seed
 from vision_bench.models.registry import LoadedModel, describe_model_metadata, load_model
+from vision_bench.provenance import fingerprint_strings
 from vision_bench.telemetry import (
     TelemetryCollector,
     audit_telemetry_completeness,
@@ -137,7 +139,16 @@ def run_experiment_h(
     tf32_state = configure_tf32(False)
     t_exp_start = time.perf_counter()
 
-    in_container, container_runtime = _detect_container_runtime()
+    runtime = _detect_container_runtime()
+    in_container = runtime["in_container"]
+    container_runtime = runtime["runtime_indicator"]
+    subset_fp = None
+    if cfg.dataset not in {"imagenette", "synthetic"}:
+        raise ValueError(f"Unsupported Experiment H dataset: {cfg.dataset}")
+    if cfg.num_trials < 1 or not cfg.models or not cfg.batch_sizes or len(set(cfg.modes)) != len(cfg.modes):
+        raise ValueError("Experiment H requires models, batches, positive trials and distinct modes.")
+    if tf32_state["tf32_matmul_allowed"] or tf32_state["tf32_cudnn_allowed"]:
+        raise RuntimeError("Experiment H requires TF32 to be disabled.")
     triton_ver = _safe_version("triton")
 
     logger.info(
@@ -165,11 +176,14 @@ def run_experiment_h(
             max_samples=cfg.max_samples,
             calibration_fraction=cfg.calibration_fraction,
             timing_max_samples=cfg.timing_max_samples,
-            seed=42,
+            seed=seed,
         )
+        actual_fp = full_subset["timing_subset_fingerprint"]
+        if subset_fp is not None and subset_fp != actual_fp:
+            raise RuntimeError("Experiment H models used different timing subsets.")
+        subset_fp = actual_fp
         if (
             cfg.expected_timing_subset_fingerprint
-            and full_subset["is_real_dataset"]
             and full_subset["timing_subset_fingerprint"] != cfg.expected_timing_subset_fingerprint
         ):
             raise RuntimeError(
@@ -188,8 +202,7 @@ def run_experiment_h(
                 x_use = full_subset["timing_tensors_cpu"]
                 y_use = full_subset["timing_labels"]
 
-            # Drop incomplete tail batch for reduce-overhead CUDAGraph static-shape comparability ONLY?
-            # No: keep exact batches and let compile handle dynamic tail batch honestly (or record tail batch)!
+            # Retain the final partial batch. Batch size one uses a shorter prefix.
             batches_dev = _partition_batches(x_use, bs_int, device)
             block_key = f"{model_name}_B{bs_int}"
             logger.info(
@@ -257,6 +270,8 @@ def run_experiment_h(
                         logger.warning("  mode=%s unsupported/skipped (no silent fallback): %s", mode, msg)
 
                 # 2. Balanced randomized-block steady-state measurement across all active modes
+                if not active_modes or (device.type == "cuda" and unsupported_modes):
+                    raise RuntimeError(f"Experiment H could not run the requested modes: {unsupported_modes}")
                 if active_modes:
                     schedule = _balanced_block_schedule(
                         active_modes, num_trials=cfg.num_trials, seed=seed + 31 * bs_int
@@ -284,8 +299,7 @@ def run_experiment_h(
                             trials.append(rec)
                             pos += 1
             finally:
-                telem_sum = collector.stop().to_dict() if collector is not None else None
-                telem_samples = [s.to_dict() for s in collector.samples] if collector is not None else []
+                telem_sum, telem_samples = _finalize_telemetry(trials, collector)
                 for _, cleanup_fn in runners.values():
                     cleanup_fn()
                 runners.clear()
@@ -407,6 +421,7 @@ def run_experiment_h(
                     "model_meta": model_meta,
                     "batch_size": bs_int,
                     "num_samples": n_use,
+                    "timing_subset_fingerprint": fingerprint_strings(full_subset["timing_subset_sample_ids"][:n_use]),
                     "active_modes": active_modes,
                     "unsupported_modes": unsupported_modes,
                     "mode_summaries": mode_summaries,
@@ -469,7 +484,7 @@ def run_experiment_h(
         "triton_version": triton_ver,
         "tf32_state": tf32_state,
         "dataset": cfg.dataset,
-        "dataset_fingerprint": cfg.expected_timing_subset_fingerprint or "b5c2a9a9694fba17",
+        "dataset_fingerprint": subset_fp,
         "total_duration_s": round(time.perf_counter() - t_exp_start, 2),
         "blocks": block_results,
         "records": flat_records,

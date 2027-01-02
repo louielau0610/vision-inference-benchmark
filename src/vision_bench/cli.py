@@ -32,8 +32,29 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # doctor
-    p_doc = sub.add_parser("doctor", help="Inspect OS, CPU, GPU, CUDA, PyTorch, ORT, and TensorRT.")
+    p_doc = sub.add_parser("doctor", help="Inspect OS, CPU, GPU, CUDA, PyTorch, ORT, NVML, and container stack.")
     p_doc.add_argument("--json-out", type=str, default=None, help="Optional path to save JSON report.")
+    p_doc.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="Optional output directory to verify write permissions without leaving stray files.",
+    )
+    p_doc.add_argument(
+        "--require-cuda",
+        action="store_true",
+        help="Fail with non-zero exit code unless CUDA is visible and real GPU execution succeeds.",
+    )
+    p_doc.add_argument(
+        "--require-onnx-cuda",
+        action="store_true",
+        help="Fail with non-zero exit code unless ONNX Runtime CUDAExecutionProvider executes a real GPU op.",
+    )
+    p_doc.add_argument(
+        "--require-telemetry",
+        action="store_true",
+        help="Fail with non-zero exit code unless read-only NVML GPU telemetry succeeds.",
+    )
 
     # run
     p_run = sub.add_parser("run", help="Run enabled benchmark experiments from a YAML config.")
@@ -100,7 +121,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Safely migrate verified CRLF artifacts to canonical LF bytes (idempotent).",
     )
 
-    # diagnose (stdlib-only — zero-hallucination provenance-gated diagnostics!)
+    # Diagnostics must work in the lightweight installation.
     p_diag = sub.add_parser(
         "diagnose",
         help="Run provenance-gated, evidence-cited performance diagnostics over verified suites.",
@@ -217,21 +238,29 @@ def main(argv: list[str] | None = None) -> int:
         )
         from vision_bench.diagnose.synthesizer import NarrativeHallucinationError
         from vision_bench.io_utils import write_json_canonical, write_text_canonical
+        from vision_bench.provenance import assert_not_protected_historical_dir
 
         try:
+            inputs = [Path(path).resolve() for path in args.input]
+            outputs = [Path(path).resolve() for path in (args.json_out, args.markdown_out) if path]
+            if len(outputs) != len(set(outputs)):
+                raise ValueError("JSON and Markdown outputs must be distinct.")
+            for output in outputs:
+                assert_not_protected_historical_dir(output)
+                if any(output.is_relative_to(root) for root in inputs):
+                    raise ValueError("Write diagnostic reports outside the input suites.")
             diag = diagnose_suites(
                 args.input,
                 allow_unverified=args.allow_unverified,
                 strict_verification=True,
             )
-        except (ProvenanceRejectionError, NarrativeHallucinationError) as exc:
+            if args.json_out:
+                write_json_canonical(Path(args.json_out), diag.to_dict())
+            if args.markdown_out:
+                write_text_canonical(Path(args.markdown_out), diag.narrative_markdown)
+        except (ProvenanceRejectionError, NarrativeHallucinationError, ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
-
-        if args.json_out:
-            write_json_canonical(Path(args.json_out), diag.to_dict())
-        if args.markdown_out:
-            write_text_canonical(Path(args.markdown_out), diag.narrative_markdown)
         print(
             f"Diagnosis status={diag.status} suites={len(diag.bundles)} "
             f"findings={len(diag.findings)} facts={len(diag.registry.facts)} "
@@ -243,15 +272,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "doctor":
-        from vision_bench.env_info import collect_environment_info, format_doctor_report
+        from vision_bench.env_info import format_doctor_report, run_environment_doctor
 
-        rep = collect_environment_info()
+        out_dir_check = Path(args.output_dir) if args.output_dir else None
+        rep = run_environment_doctor(
+            require_cuda=bool(args.require_cuda),
+            require_onnx_cuda=bool(args.require_onnx_cuda),
+            require_telemetry=bool(args.require_telemetry),
+            output_dir=out_dir_check,
+        )
         print(format_doctor_report(rep))
         if args.json_out:
             out_p = Path(args.json_out)
-            rep.save(out_p)
-            print(f"\nSaved environment snapshot to {out_p}")
-        return 0
+            try:
+                rep.save(out_p)
+                print(f"\nSaved environment snapshot to {out_p}")
+            except OSError as exc:
+                print(f"ERROR: Failed to write environment JSON to '{out_p}': {exc}", file=sys.stderr)
+                return 2
+        return 0 if rep.doctor_status != "FAIL" else 2
 
     if args.command in {"run", "regions", "profile", "adaptive", "workload", "stability"}:
         from vision_bench.benchmarks.runner import run_benchmark_suite
@@ -273,7 +312,11 @@ def main(argv: list[str] | None = None) -> int:
             "stability": "exp_g",
         }
         only_experiment = args.only if args.command == "run" else fixed_only_map[args.command]
-        out_dir = run_benchmark_suite(cfg, only_experiment=only_experiment)
+        try:
+            out_dir = run_benchmark_suite(cfg, only_experiment=only_experiment)
+        except (PermissionError, RuntimeError, OSError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         label_map = {
             "run": "Benchmark",
             "regions": "Region batching benchmark",

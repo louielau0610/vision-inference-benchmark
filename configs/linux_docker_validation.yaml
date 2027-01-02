@@ -1,17 +1,17 @@
-# Experiment H — Linux Docker & Native Triton torch.compile Validation (Phase 3)
+# Experiment H — Linux Docker & Native Triton torch.compile Validation
 # Evaluates PyTorch Eager (FP32 & BF16 AMP) vs. native Linux TorchInductor/Triton
 # torch.compile (mode="default" and mode="reduce-overhead" with CUDAGraph trees)
-# inside docker/Dockerfile.cuda on the exact held-out Imagenette timing subset.
+# inside the cuda-compile target on the exact held-out Imagenette timing subset.
 #
 # Output directory is strictly isolated from all previous suites.
 
 name: linux_docker_validation
 seed: 42
-device: auto
+device: cuda
 pretrained: true
 allow_tf32: false
 randomize_order: true
-output_dir: results/linux_docker_validation
+output_dir: outputs/linux_docker_validation
 data_dir: data
 cache_dir: cache
 

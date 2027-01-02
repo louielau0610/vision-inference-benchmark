@@ -1,14 +1,7 @@
-"""Layer 3A: Automated Post-Generation Numeric & Citation Verifier.
+"""Check fact references and recognized measurements on each narrative line.
 
-Parses every numeric token and every ``[Fxxx]`` citation in a generated diagnostic narrative
-(whether produced by the deterministic synthesizer or an external LLM) and enforces:
-
-1. **Citation Validity**: Every ``[Fxxx]`` citation must exist in the verified ``FactRegistry``.
-2. **Evidence Binding**: Every analytical line/bullet containing quantitative performance values
-   must cite at least one valid ``[Fxxx]`` fact ID.
-3. **Zero Numeric Hallucination**: Every quantitative number appearing in a cited statement
-   must match a grounded numeric value in the cited ``FactRegistry`` (within decimal-rounding
-   tolerance and explicit unit-conversion equivalents such as ``ms <-> s`` or ``ratio <-> %``).
+The parser skips structural identifiers and permits rounding and selected unit
+conversions. It cannot establish semantic equivalence or causality.
 """
 
 from __future__ import annotations
@@ -23,20 +16,20 @@ from vision_bench.diagnose.sandbox import FactRecord, FactRegistry
 _CITATION_RE = re.compile(r"\[(F\d{3,})\]")
 # Match numeric tokens (optionally signed, scientific notation, commas, suffixes like x / × / %)
 _NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9_@/\\-])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%|×|x|ms|µs|us|s|MiB|MB|W|MHz|°C|Hz)?"
+    r"(?<![A-Za-z0-9_@/\\-])([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:[ \t]*(%|×|x|ms|µs|us|s|MiB|MB|W|MHz|°C|Hz)(?![a-zA-Z]))?"
 )
 # Structural patterns that are labels/identifiers rather than benchmark measurements:
 # e.g. "B=32", "FP32", "BF16", "2x2", "Top-1", "95% CI", "10 Hz", "ResNet-50", "ViT-B/16", "P99", "G6", "F2", "SHA-256", "2026-12-30"
 _STRUCTURAL_STRIP_PATTERNS = [
     re.compile(r"\[F\d{3,}\]"),  # citation tags themselves
-    re.compile(r"`[^`]+`"),  # inline code identifiers (run_id, sha256, json_path, file names)
+    re.compile(r"`(?:[a-zA-Z_$][^`]*|[0-9a-f]{12,64})`"),  # code identifiers
     re.compile(r"\b(?:FP32|FP16|BF16|INT8|TF32|SM\s*\d+\.\d+|CUDA\s*\d+\.\d+|PyTorch\s*\d+\.\d+(?:\.\d+)?|Triton\s*\d+\.\d+(?:\.\d+)?)\b"),
     re.compile(r"\b(?:ResNet-50|ViT-B/16|MobileNetV3-Large|ImageNet-1K|Imagenette2-320|COCO\s*2017|WSL2|RTX\s*4060|P50|P95|P99\.9|P99|T0|T1|T2|T3|V0|V1|V2|V3|V4|G0|G1|G2|G3|G4|G5|G6|R0|R1|R2|R3|F2|P1|P2)\b"),
     re.compile(r"\b(?:Top-1|Top-5|2×2|2x2|95%\s*CI|95%\s*confidence|10\s*Hz|SHA-256|0-D|3-layer|50-step|32-step|5-round|200-round)\b", re.IGNORECASE),
     re.compile(r"\bB\s*=\s*\d+\b"),
     re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}[^\s]*)?\b"),
     re.compile(r"\b[0-9a-f]{12,64}\b"),
-    re.compile(r"^\s*#{1,6}\s+.*$"),  # markdown headings
+    re.compile(r"^\s*#{1,6}\s+(?:\d+\.\s+)?"),  # heading prefix
     re.compile(r"^\s*\d+\.\s+"),  # ordered list numbers
 ]
 
@@ -92,46 +85,32 @@ def _decimal_places(num_str: str) -> int:
     return 0
 
 
-def _candidate_equivalents(val: float, unit: str) -> list[float]:
-    """Generate exact unit-conversion equivalents of a grounded fact value."""
-    cands = [val, abs(val)]
-    u = unit.lower()
-    if u in {"ratio", "fraction"}:
-        cands.extend([val * 100.0, abs(val) * 100.0])
-    elif u in {"%", "pct"}:
-        cands.extend([val / 100.0, abs(val) / 100.0])
-    elif u == "ms":
-        cands.extend([val / 1000.0, val * 1000.0])  # ms <-> s and ms <-> us
-    elif u in {"us", "µs"}:
-        cands.extend([val / 1000.0, val / 1e6])
-    elif u == "s":
-        cands.extend([val * 1000.0, val / 60.0])
-    return cands
-
-
 def _matches_any_fact(
     observed_val: float,
     observed_raw: str,
     facts: list[FactRecord],
+    suffix: str = "",
 ) -> bool:
-    dec = _decimal_places(observed_raw)
-    # Allow rounding tolerance strictly bounded by displayed decimal precision
-    # e.g. "5.06" (2 decimals) allows ±0.0055; integer "505" allows ±0.55 if source was float, or exact match
-    abs_tol = (0.55 * (10.0 ** (-dec))) if dec > 0 else 0.55
-    rel_tol = 1e-4
-
-    for f in facts:
-        if isinstance(f.value, bool) or f.value is None:
+    """Match signed measurements after converting only compatible units."""
+    aliases = {"×": "x", "µs": "us", "pct": "%", "fraction": "ratio"}
+    scales = {"s": 1.0, "ms": 1e-3, "us": 1e-6}
+    target = aliases.get(suffix, suffix)
+    tolerance = 0.500001 * (10.0 ** (-_decimal_places(observed_raw)))
+    for fact in facts:
+        if isinstance(fact.value, bool) or not isinstance(fact.value, (int, float)):
             continue
-        if not isinstance(f.value, (int, float)):
+        value = float(fact.value)
+        if not math.isfinite(value):
             continue
-        fval = float(f.value)
-        if not math.isfinite(fval):
+        unit = aliases.get(fact.unit, fact.unit)
+        if target in scales and unit in scales:
+            value *= scales[unit] / scales[target]
+        elif target == "%" and unit == "ratio":
+            value *= 100
+        elif target and unit != target:
             continue
-        for eq in _candidate_equivalents(fval, f.unit):
-            diff = abs(observed_val - eq)
-            if diff <= max(abs_tol, rel_tol * max(1.0, abs(eq))):
-                return True
+        if math.isclose(observed_val, value, rel_tol=1e-12, abs_tol=tolerance):
+            return True
     return False
 
 
@@ -148,7 +127,7 @@ def verify_diagnostic_narrative(
     *,
     require_line_citations: bool = True,
 ) -> NarrativeVerificationResult:
-    """Strictly verify all citations and numeric tokens in ``narrative_text`` against ``registry``."""
+    """Check recognized citations and measurements in ``narrative_text`` against ``registry``."""
     violations: list[VerificationViolation] = []
     citations_checked = 0
     numbers_checked = 0
@@ -156,7 +135,7 @@ def verify_diagnostic_narrative(
 
     for lineno, raw_line in enumerate(narrative_text.splitlines(), start=1):
         stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("---") or stripped.startswith("|---"):
+        if not stripped or stripped.startswith("|---"):
             continue
         # Skip table header lines and provenance banner lines
         if stripped.startswith("|") and all(c in "|-: " for c in stripped):
@@ -182,7 +161,10 @@ def verify_diagnostic_narrative(
                 line_facts.append(rec)
 
         # 2. Extract non-structural numeric tokens
+        # Values in the deterministic fact appendix are machine-rendered from the registry.
         cleaned = _strip_structural_tokens(raw_line)
+        if stripped.startswith("|"):
+            cleaned = re.sub(r"`[^\n`]*`", " ", cleaned)
         matches = list(_NUMBER_RE.finditer(cleaned))
         if not matches:
             continue
@@ -217,7 +199,7 @@ def verify_diagnostic_narrative(
             if not suffix and "." not in raw_num and "e" not in raw_num.lower() and abs(val) <= 9:
                 continue
             numbers_checked += 1
-            if not _matches_any_fact(val, raw_num, pool):
+            if not _matches_any_fact(val, raw_num, pool, suffix):
                 violations.append(
                     VerificationViolation(
                         line_number=lineno,

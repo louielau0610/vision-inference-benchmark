@@ -1,10 +1,4 @@
-"""Layer 3B: Evidence-grounded narrative synthesis & end-to-end ``diagnose_suites()`` pipeline.
-
-Supports two synthesizers sharing an identical Post-Generation Verification gate:
-- ``DeterministicEvidenceSynthesizer`` (default, 100% offline, zero external APIs, reproducible).
-- ``CallableLLMSynthesizer`` (optional pluggable LLM callable, ALWAYS guarded by
-  ``verify_diagnostic_narrative()`` so fabricated numbers or citations are blocked).
-"""
+"""Render a report offline or through a caller-provided function, then check its citations and values."""
 
 from __future__ import annotations
 
@@ -93,10 +87,12 @@ class DeterministicEvidenceSynthesizer:
             )
         lines.append("")
 
+        lines.append("Verification checks file integrity and cited values. Bottleneck labels are hypotheses to investigate.")
+        lines.append("")
         lines.append("## 2. Evidence-Anchored Bottleneck & Stability Findings")
         lines.append("")
         if not findings:
-            lines.append("No anomalous bottlenecks or regressions triggered across the loaded verified artifacts.")
+            lines.append("No diagnostic rule matched the loaded artifacts. Check coverage before interpreting this result.")
             lines.append("")
         else:
             for f in findings:
@@ -109,7 +105,7 @@ class DeterministicEvidenceSynthesizer:
                 lines.append(f"- **Cryptographic Citations**: {cites}")
                 lines.append("")
 
-        lines.append("## 3. Verified Fact Registry Appendix")
+        lines.append("## 3. Fact Registry Appendix")
         lines.append("")
         lines.append("| Fact ID | Suite | Artifact (`sha256[:12]`) | JSON Path | Value |")
         lines.append("|---|---|---|---|---|")
@@ -204,7 +200,7 @@ def diagnose_suites(
     synthesizer: DiagnosticSynthesizer | None = None,
     strict_verification: bool = True,
 ) -> DiagnosisResult:
-    """Execute the full 3-layer zero-hallucination diagnostic pipeline across one or more suites."""
+    """Execute the full 3-layer evidence-linked diagnostic pipeline across one or more suites."""
     if not suite_dirs:
         raise ValueError("At least one benchmark suite directory must be provided.")
 
@@ -226,13 +222,15 @@ def diagnose_suites(
     all_verified = all(b.verified for b in bundles)
     synth = synthesizer if synthesizer is not None else DeterministicEvidenceSynthesizer()
     markdown = synth.synthesize(bundles, all_findings, registry, all_verified=all_verified)
+    if not all_verified and "UNVERIFIED DIAGNOSTIC OUTPUT" not in markdown:
+        markdown = "> **UNVERIFIED DIAGNOSTIC OUTPUT**\n\n" + markdown
     verification = verify_diagnostic_narrative(markdown, registry, require_line_citations=True)
 
     if strict_verification and not verification.passed:
         raise NarrativeHallucinationError(verification)
 
     return DiagnosisResult(
-        status="VERIFIED" if all_verified else "UNVERIFIED_DIAGNOSTIC",
+        status="VERIFIED" if all_verified and verification.passed else "UNVERIFIED_DIAGNOSTIC",
         synthesizer_name=synth.name,
         bundles=bundles,
         findings=all_findings,
