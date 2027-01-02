@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="298" viewBox="0 0 960 298" role="img" aria-labelledby="title desc">
+  <title id="title">ViT-B/16 dual-view region encoding time</title>
+  <desc id="desc">Mean time over five trials for the same 505 regions. Cumulative changes reduce runtime from 16.25 to 8.43, 7.28 and 3.95 seconds. Ratios use sequential FP32 as the baseline.</desc>
+  <!-- Source: results/full_gpu/exp_f2_region_workload.json. Widths use unrounded mean trial times. -->
+  <rect width="960" height="298" rx="14" fill="#102842"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#ffffff">
+    <text x="28" y="39" font-size="24" font-weight="700">ViT-B/16 region encoding</text>
+    <text x="932" y="38" text-anchor="end" fill="#c8ddf1" font-size="17">50 COCO images  /  505 regions  /  5 trials</text>
+    <path d="M28 61H932" stroke="#39526b"/>
+    <g font-size="14" font-weight="700" fill="#b2cbe3" letter-spacing="1.4">
+      <text x="28" y="91">CUMULATIVE CHANGES</text>
+      <text x="272" y="91">MEAN TIME PER PASS</text>
+      <text x="931" y="91" text-anchor="end">SPEEDUP</text>
+    </g>
+    <g transform="translate(0 125)" font-size="19">
+      <text x="28" y="6" fill="#FFF">Sequential FP32</text>
+      <rect x="272" y="-10" width="438" height="20" fill="#203d58" rx="4"/>
+      <rect x="272" y="-10" width="438.00" height="20" fill="#a5bdd6" rx="4"/>
+      <text x="813" y="6" text-anchor="end" fill="#FFF">16.25 s</text>
+      <text x="931" y="6" text-anchor="end" fill="#FFF" font-weight="700">1.00×</text>
+    </g>
+    <g transform="translate(0 169)" font-size="19">
+      <text x="28" y="6" fill="#FFF">Reuse image features</text>
+      <rect x="272" y="-10" width="438" height="20" fill="#203d58" rx="4"/>
+      <rect x="272" y="-10" width="227.36" height="20" fill="#72b2fd" rx="4"/>
+      <text x="813" y="6" text-anchor="end" fill="#FFF">8.43 s</text>
+      <text x="931" y="6" text-anchor="end" fill="#FFF" font-weight="700">1.93×</text>
+    </g>
+    <g transform="translate(0 213)" font-size="19">
+      <text x="28" y="6" fill="#FFF">+ Batch up to 16 crops</text>
+      <rect x="272" y="-10" width="438" height="20" fill="#203d58" rx="4"/>
+      <rect x="272" y="-10" width="196.36" height="20" fill="#72b2fd" rx="4"/>
+      <text x="813" y="6" text-anchor="end" fill="#FFF">7.28 s</text>
+      <text x="931" y="6" text-anchor="end" fill="#FFF" font-weight="700">2.23×</text>
+    </g>
+    <g transform="translate(0 257)" font-size="19">
+      <text x="28" y="6" fill="#76efd1">+ FP16 autocast</text>
+      <rect x="272" y="-10" width="438" height="20" fill="#203d58" rx="4"/>
+      <rect x="272" y="-10" width="106.52" height="20" fill="#65e6c6" rx="4"/>
+      <text x="813" y="6" text-anchor="end" fill="#76efd1">3.95 s</text>
+      <text x="931" y="6" text-anchor="end" fill="#76efd1" font-weight="700">4.11×</text>
+    </g>
+  </g>
+</svg>
