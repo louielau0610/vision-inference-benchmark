@@ -1,0 +1,235 @@
+{
+  "schema_version": "2.0",
+  "run_id": "20270102T141235Z_gbaselines_3d8aec",
+  "experiment_name": "exp_g_baseline_stability",
+  "suite_name": "adaptive_reeval_verified",
+  "status": "completed",
+  "provenance_origin": "native",
+  "timestamp_utc": "2027-01-02T14:12:35.568260+00:00",
+  "completed_utc": "2027-01-02T14:16:53.808410+00:00",
+  "git_commit": "fa73e345913c8cafbedf7de88a853e97e2d9d597",
+  "git_dirty": false,
+  "git_status_note": "clean",
+  "seed": 42,
+  "device": "cuda",
+  "models": [
+    "vit_b_16",
+    "resnet50"
+  ],
+  "weights_versions": {},
+  "dataset": "imagenette",
+  "dataset_fingerprint": "b5c2a9a9694fba17",
+  "tf32_state": {
+    "tf32_matmul_allowed": false,
+    "tf32_cudnn_allowed": false,
+    "float32_matmul_precision": "highest"
+  },
+  "precision_modes": [
+    "fp32",
+    "fp16_amp",
+    "bf16_amp",
+    "fp16_cast",
+    "bf16_cast"
+  ],
+  "measurement_protocol": {
+    "mode": "adaptive_reeval_only",
+    "num_sessions": 3,
+    "trials_per_session": 10,
+    "warmup_passes": 2,
+    "telemetry_enabled": true,
+    "telemetry_interval_ms": 100.0,
+    "primary_batch_size": 32
+  },
+  "resolved_config": {
+    "suite": {
+      "name": "adaptive_reeval_verified",
+      "seed": 42,
+      "device": "cuda",
+      "pretrained": true,
+      "allow_tf32": false,
+      "data_dir": "data",
+      "output_dir": "results/adaptive_reeval_verified",
+      "randomize_order": true
+    },
+    "baseline_stability": {
+      "enabled": true,
+      "mode": "adaptive_reeval_only",
+      "primary_model": "vit_b_16",
+      "control_models": [
+        "resnet50"
+      ],
+      "primary_batch_size": 32,
+      "extended_batch_sizes": [],
+      "dataset": "imagenette",
+      "max_samples": 3925,
+      "calibration_fraction": 0.3,
+      "timing_max_samples": 250,
+      "num_sessions": 3,
+      "trials_per_session": 10,
+      "warmup_passes": 2,
+      "extended_trials": 5,
+      "history_trials": 5,
+      "process_isolation_trials": 5,
+      "telemetry_enabled": true,
+      "telemetry_backend": "auto",
+      "telemetry_interval_ms": 100.0,
+      "telemetry_overhead_pairs": 10,
+      "run_workload_history": false,
+      "run_process_isolation": true,
+      "run_timing_comparison": false,
+      "run_operator_profiling": false,
+      "run_adaptive_reevaluation": true,
+      "adaptive_low_precision": "bf16_amp",
+      "adaptive_margin_threshold": 0.02,
+      "fp32_drift_warn_pct": 5.0,
+      "fp32_drift_fail_pct": 10.0,
+      "max_trial_cv_warn_pct": 5.0,
+      "max_trial_cv_fail_pct": 15.0,
+      "max_cross_session_spread_warn_pct": 5.0,
+      "max_cross_session_spread_fail_pct": 12.0,
+      "min_telemetry_coverage_warn": 0.9,
+      "min_telemetry_coverage_fail": 0.7,
+      "max_clock_drop_warn_pct": 10.0,
+      "max_clock_drop_fail_pct": 20.0,
+      "min_trials_per_condition": 10,
+      "residency_ablation_blocks": 3,
+      "residency_trials_per_process": 5,
+      "residency_include_r3_cast_context": true,
+      "residency_use_subprocesses": true,
+      "expected_timing_subset_fingerprint": "b5c2a9a9694fba17"
+    }
+  },
+  "hardware_summary": {
+    "os_platform": "Windows-11-10.0.26300-SP0",
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "gpu_count": 1,
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "total_memory_mb": 8187.5,
+        "compute_capability": "8.9"
+      }
+    ]
+  },
+  "software_summary": {
+    "python_version": "3.12.3",
+    "pytorch_version": "2.14.1+cu126",
+    "torchvision_version": "0.29.1+cu126",
+    "cuda_runtime_version": "12.6",
+    "cudnn_version": 91002,
+    "nvidia_driver_version": "617.14",
+    "onnxruntime_version": "1.23.2",
+    "onnxruntime_package": "onnxruntime-gpu",
+    "onnxruntime_providers": [
+      "TensorrtExecutionProvider",
+      "CUDAExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "nvml_version": "13.620.70",
+    "tensorrt_version": null
+  },
+  "deployment_context": {
+    "build_metadata": {
+      "available": false,
+      "image_tag": "unavailable",
+      "image_variant": "unavailable",
+      "base_image": "unavailable",
+      "constraints_file": "unavailable",
+      "constraints_sha256": "unavailable",
+      "build_date_utc": "unavailable",
+      "source_git_commit": null,
+      "source_git_dirty": null,
+      "source_git_branch": null
+    },
+    "runtime_metadata": {
+      "in_container": false,
+      "container_runtime": "host",
+      "uid": null,
+      "gid": null,
+      "non_root": null,
+      "requested_device": "cuda",
+      "effective_device": "cuda",
+      "requested_backends": [
+        "pytorch_eager"
+      ],
+      "effective_backends": [
+        "pytorch_eager"
+      ],
+      "resolved_packages": {
+        "torch": "2.14.1+cu126",
+        "torchvision": "0.29.1+cu126",
+        "onnx": "1.24.0",
+        "onnxruntime": null,
+        "onnxruntime-gpu": "1.23.2",
+        "nvidia-ml-py": "13.620.70",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "scipy": "1.18.1",
+        "matplotlib": "3.11.2",
+        "pillow": "13.0.0",
+        "PyYAML": "6.0.5",
+        "psutil": "7.2.2"
+      }
+    }
+  },
+  "artifacts": [
+    {
+      "role": "environment",
+      "relative_path": "runs/20270102T141235Z_gbaselines_3d8aec/environment.json",
+      "run_relative_path": "environment.json",
+      "size_bytes": 2698,
+      "sha256": "efdddcf98cdb4c9c1cdb2c7a63c925d5ef7ad31c850f75b5c4eb2fbffd32c4b3"
+    },
+    {
+      "role": "config_resolved",
+      "relative_path": "runs/20270102T141235Z_gbaselines_3d8aec/config_resolved.json",
+      "run_relative_path": "config_resolved.json",
+      "size_bytes": 1805,
+      "sha256": "dd1377b9f9193f99f124d7420db256916e3dcad353d9ab5b4c2230b8191c58c2"
+    },
+    {
+      "role": "raw_json",
+      "relative_path": "exp_g_baseline_stability.json",
+      "run_relative_path": "exp_g_baseline_stability.json",
+      "size_bytes": 1446873,
+      "sha256": "640b9eca10aeb07591deaed677fa9886687ebadfaf3add6b9fd0f790a62a405f"
+    },
+    {
+      "role": "telemetry_samples_json",
+      "relative_path": "exp_g_telemetry_samples.json",
+      "run_relative_path": "exp_g_telemetry_samples.json",
+      "size_bytes": 2042046,
+      "sha256": "2aa236cc5250db7feb97afdbf48cedd0878ab6499f40e1ab5a477590d81e982a"
+    },
+    {
+      "role": "regression_checks_json",
+      "relative_path": "exp_g_regression_checks.json",
+      "run_relative_path": "exp_g_regression_checks.json",
+      "size_bytes": 11922,
+      "sha256": "545e0ad0dfd7cc43c058d69b4a21f866eab02ce6b58388a2d443e548f3db4996"
+    },
+    {
+      "role": "trial_measurements_csv",
+      "relative_path": "exp_g_trial_measurements.csv",
+      "run_relative_path": "exp_g_trial_measurements.csv",
+      "size_bytes": 47817,
+      "sha256": "68537a65512146b07c8164c52bff99b339883f46d15b520fe7fbd2043fa92a41"
+    },
+    {
+      "role": "per_batch_measurements_csv",
+      "relative_path": "exp_g_per_batch_measurements.csv",
+      "run_relative_path": "exp_g_per_batch_measurements.csv",
+      "size_bytes": 108697,
+      "sha256": "a8cbca80d05a2dd682576ca527a2969490c108cedc3e00483f17903a43a33c9c"
+    },
+    {
+      "role": "summary_csv",
+      "relative_path": "exp_g_baseline_stability.csv",
+      "run_relative_path": "exp_g_baseline_stability.csv",
+      "size_bytes": 6327,
+      "sha256": "f82573989272f7e0ed66b9cfc51637c86a0cf78ebeab9d19e3ea1eefcf30bd43"
+    }
+  ],
+  "error_message": null,
+  "notes": ""
+}

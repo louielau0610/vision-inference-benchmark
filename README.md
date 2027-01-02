@@ -42,7 +42,7 @@ A disagreement means the top prediction changed relative to FP32. The reference 
 | How much did compilation add? | For ViT-B/16 at batch size 32, `reduce-overhead` cut a 250-image pass from 675 to 592 ms **at fixed BF16 precision**. The first compiled pass took 18.43 s. | [H · Cold and steady-state timing](docs/linux_docker.md) |
 | Did the timing hold across sessions? | The isolated memory experiment **failed** its stability check. The largest spread across three sessions was 28.82%, above the 12% limit. Thermal slowdown flags were present. | [G6 · Audit record](results/baseline_stability_g6/exp_g6_regression_checks.json) |
 
-These measurements come from one laptop GPU. Experiments A–G6 used CUDA 12.6 and H used CUDA 12.4. The archived adaptive runs in G lack enough metadata to verify cross-session comparability. See the [stability analysis](docs/baseline_stability.md) before comparing runs.
+These measurements come from one laptop GPU. Experiments A–G6 used CUDA 12.6 and H used CUDA 12.4. The archived adaptive runs in G lack enough metadata to verify cross-session comparability; a separate full-metadata 3-process re-evaluation (`comparability_valid=True`, retaining active thermal-throttling warnings) is archived in [results/adaptive_reeval_verified/report.md](results/adaptive_reeval_verified/report.md). See the [stability analysis](docs/baseline_stability.md) and [evidence index](docs/reproducibility.md#5-evidence-index) before comparing runs.
 
 ## System architecture
 
@@ -130,8 +130,8 @@ For the archived F2 image selection, set `region_workload.sample_manifest_path` 
 | E | Preprocessing and memory layout | [Paired comparisons](docs/methodology.md) | [Measurements](results/full_gpu/exp_e_profiling.json) |
 | F | Adaptive precision | [Fallback engine](src/vision_bench/adaptive/engine.py) | [Runtime overhead](assets/fig14_adaptive_runtime_overhead.png) |
 | F2 | Dual-view encoding | [Region workload](src/vision_bench/workloads/exp_f2_region_workload.py) | [Region throughput](assets/fig15_region_workload_scaling.png) |
-| G | FP32 baseline stability | [Session protocol](docs/baseline_stability.md) | [Session report](results/baseline_stability/report.md) |
+| G | FP32 baseline stability & verified adaptive re-eval | [Session protocol](docs/baseline_stability.md) | [Session report](results/baseline_stability/report.md) · [Verified adaptive](results/adaptive_reeval_verified/report.md) |
 | G6 | Isolated GPU memory residency | [Configuration](configs/residency_ablation_g6.yaml) | [Process comparison](assets/fig21_isolated_residency_ablation.png) |
 | H | Linux compilation | [Compiler modes](src/vision_bench/benchmarks/exp_h_linux_compile.py) | [First pass and steady state](assets/fig22_linux_docker_triton_compile.png) |
 
-[Measurement methodology](docs/methodology.md) · [Reproducibility](docs/reproducibility.md) · [CI workflow](.github/workflows/ci.yml) · [MIT license](LICENSE)
+[Measurement methodology](docs/methodology.md) · [Reproducibility & evidence index](docs/reproducibility.md#5-evidence-index) · [CI workflow](.github/workflows/ci.yml) · [MIT license](LICENSE)
