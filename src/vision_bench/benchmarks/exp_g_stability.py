@@ -737,6 +737,7 @@ def _run_adaptive_reeval_session_inprocess(
     tf32_state = configure_tf32(False)
 
     loaded = load_model(model_name, pretrained=pretrained, device="cpu")
+    model_meta = describe_model_metadata(loaded)
     subset = _load_exp_f_timing_subset(
         loaded,
         dataset=cfg.dataset,
@@ -746,6 +747,15 @@ def _run_adaptive_reeval_session_inprocess(
         timing_max_samples=cfg.timing_max_samples,
         seed=42,
     )
+    if (
+        cfg.expected_timing_subset_fingerprint
+        and subset["is_real_dataset"]
+        and subset["timing_subset_fingerprint"] != cfg.expected_timing_subset_fingerprint
+    ):
+        raise RuntimeError(
+            f"Timing subset fingerprint mismatch: observed {subset['timing_subset_fingerprint']!r}, "
+            f"expected {cfg.expected_timing_subset_fingerprint!r}."
+        )
     batches_dev = _partition_batches(subset["timing_tensors_cpu"], batch_size, device)
     labels = subset["timing_labels"]
 
@@ -851,12 +861,23 @@ def _run_adaptive_reeval_session_inprocess(
         "session_id": session_id,
         "pid": os.getpid(),
         "model": model_name,
+        "model_meta": model_meta,
         "batch_size": batch_size,
         "low_precision": low_precision,
         "margin_threshold": margin_threshold,
         "expected_trials_per_session": int(num_trials),
         "tf32_state": tf32_state,
         "timing_subset_fingerprint": subset["timing_subset_fingerprint"],
+        "dataset_info": {
+            "dataset": subset["dataset"],
+            "is_real_dataset": subset["is_real_dataset"],
+            "cal_fingerprint": subset["cal_fingerprint"],
+            "eval_fingerprint": subset["eval_fingerprint"],
+            "matches_historical_cal_fp": subset["matches_historical_cal_fp"],
+            "matches_historical_eval_fp": subset["matches_historical_eval_fp"],
+            "timing_subset_fingerprint": subset["timing_subset_fingerprint"],
+            "timing_subset_count": subset["timing_subset_count"],
+        },
         "reliability_250": reliability_250,
         "trials": trials,
         "telemetry_summary": telemetry_summary,
@@ -1507,6 +1528,57 @@ def _aggregate_adaptive_reevaluation(
     static_key = f"static_{low_precision}"
     adapt_key = f"adaptive_{low_precision}_margin_{float(margin_threshold):g}"
 
+    # Per-session individual summaries (always reported alongside pooled results when valid)
+    per_session_summaries: list[dict[str, Any]] = []
+    for s in rm_sessions:
+        if not isinstance(s, dict):
+            continue
+        s_trials = s.get("trials") or []
+        s_pols: dict[str, dict[str, Any]] = {}
+        for pn in ("strict_fp32", static_key, adapt_key):
+            p_vals = [float(tr["latency_ms"]) for tr in s_trials if tr.get("policy") == pn]
+            if p_vals:
+                s_pols[pn] = summarize_stability_series(p_vals, seed=seed).to_dict()
+        fp32_m_s = s_pols.get("strict_fp32", {}).get("mean")
+        stat_m_s = s_pols.get(static_key, {}).get("mean")
+        adap_m_s = s_pols.get(adapt_key, {}).get("mean")
+        tels = [tr.get("telemetry") for tr in s_trials if isinstance(tr.get("telemetry"), dict)]
+        temps = [float(t["temperature_c_mean"]) for t in tels if t.get("temperature_c_mean") is not None]
+        temp_maxs = [float(t["temperature_c_max"]) for t in tels if t.get("temperature_c_max") is not None]
+        clks = [float(t["sm_clock_mhz_mean"]) for t in tels if t.get("sm_clock_mhz_mean") is not None]
+        pwrs = [float(t["power_draw_w_mean"]) for t in tels if t.get("power_draw_w_mean") is not None]
+        throttle_reasons = sorted(
+            {
+                str(r)
+                for t in tels
+                for r in (t.get("clock_event_reasons_observed") or [])
+            }
+        )
+        per_session_summaries.append(
+            {
+                "session_id": s.get("session_id"),
+                "pid": s.get("pid"),
+                "timing_subset_fingerprint": s.get("timing_subset_fingerprint"),
+                "tf32_state": s.get("tf32_state"),
+                "policy_summaries": s_pols,
+                "static_speedup_vs_fp32": (fp32_m_s / stat_m_s) if (fp32_m_s and stat_m_s) else None,
+                "adaptive_speedup_vs_fp32": (fp32_m_s / adap_m_s) if (fp32_m_s and adap_m_s) else None,
+                "adaptive_overhead_vs_static_pct": (
+                    ((adap_m_s - stat_m_s) / stat_m_s * 100.0) if (adap_m_s and stat_m_s) else None
+                ),
+                "reliability_250": s.get("reliability_250"),
+                "telemetry_overview": {
+                    "temp_c_mean": round(float(np.mean(temps)), 2) if temps else None,
+                    "temp_c_max": round(float(np.max(temp_maxs)), 2) if temp_maxs else None,
+                    "sm_clock_mhz_mean": round(float(np.mean(clks)), 1) if clks else None,
+                    "sm_clock_mhz_min": round(float(np.min(clks)), 1) if clks else None,
+                    "power_w_mean": round(float(np.mean(pwrs)), 2) if pwrs else None,
+                    "clock_event_reasons": throttle_reasons,
+                    "telemetry_completeness": s.get("telemetry_completeness"),
+                },
+            }
+        )
+
     base_payload: dict[str, Any] = {
         "model": model_name,
         "batch_size": batch_size,
@@ -1518,6 +1590,7 @@ def _aggregate_adaptive_reevaluation(
         "timing_subset_fingerprint": first_valid_fp,
         "per_session_fingerprints": per_sess_fp,
         "per_session_tf32_state": per_sess_tf32,
+        "per_session_summaries": per_session_summaries,
         "comparability_valid": comparability_valid,
         "comparability_status": comp_audit["status"],
         "comparability_audit": comp_audit,
@@ -1639,6 +1712,215 @@ def run_experiment_g(
         cfg.trials_per_session,
         device,
     )
+
+    if cfg.mode == "adaptive_reeval_only":
+        use_subprocesses = cfg.run_process_isolation
+        reeval_models = [cfg.primary_model, *cfg.control_models]
+        adaptive_reeval_only: dict[str, Any] = {}
+        stability_audits: dict[str, Any] = {}
+        flat_reeval_records: list[dict[str, Any]] = []
+        first_dataset_info: dict[str, Any] = {}
+
+        for rm in reeval_models:
+            rm_sessions: list[dict[str, Any]] = []
+            for s_idx in range(cfg.num_sessions):
+                sid = f"reeval_{rm}_s{s_idx}"
+                s_seed = seed + 900 + 50 * s_idx
+                logger.info(
+                    "Running adaptive re-evaluation %s B=%d %s (subprocess=%s)...",
+                    rm,
+                    cfg.primary_batch_size,
+                    sid,
+                    use_subprocesses,
+                )
+                if use_subprocesses:
+                    sr = _invoke_isolated_worker(
+                        {
+                            "task": "adaptive_reeval",
+                            "model_name": rm,
+                            "batch_size": cfg.primary_batch_size,
+                            "low_precision": cfg.adaptive_low_precision,
+                            "margin_threshold": cfg.adaptive_margin_threshold,
+                            "num_trials": cfg.trials_per_session,
+                            "warmup_passes": cfg.warmup_passes,
+                            "session_id": sid,
+                            "session_seed": s_seed,
+                            "cfg": cfg.__dict__,
+                            "device": str(device),
+                            "data_dir": str(data_dir),
+                            "pretrained": pretrained,
+                        }
+                    )
+                else:
+                    sr = _run_adaptive_reeval_session_inprocess(
+                        model_name=rm,
+                        batch_size=cfg.primary_batch_size,
+                        low_precision=cfg.adaptive_low_precision,
+                        margin_threshold=cfg.adaptive_margin_threshold,
+                        num_trials=cfg.trials_per_session,
+                        warmup_passes=cfg.warmup_passes,
+                        session_id=sid,
+                        session_seed=s_seed,
+                        cfg=cfg,
+                        device=device,
+                        data_dir=data_dir,
+                        pretrained=pretrained,
+                    )
+                rm_sessions.append(sr)
+                if not first_dataset_info and isinstance(sr.get("dataset_info"), dict):
+                    first_dataset_info = sr["dataset_info"]
+
+            agg = _aggregate_adaptive_reevaluation(
+                rm_sessions,
+                model_name=rm,
+                batch_size=cfg.primary_batch_size,
+                low_precision=cfg.adaptive_low_precision,
+                margin_threshold=cfg.adaptive_margin_threshold,
+                expected_num_sessions=cfg.num_sessions,
+                expected_trials_per_session=cfg.trials_per_session,
+                require_strict_fp32=True,
+                seed=seed,
+            )
+
+            # Reuse existing evaluate_performance_stability() on strict_fp32 trials across sessions
+            # to audit cross-session stability, trial variance, telemetry coverage, and clock drops!
+            fp32_trials_all = [
+                {**tr, "condition": "strict_fp32"}
+                for s in rm_sessions
+                for tr in s.get("trials", [])
+                if tr.get("policy") == "strict_fp32"
+            ]
+            fp32_vals = [float(tr["latency_ms"]) for tr in fp32_trials_all]
+            fp32_cond_sum = (
+                {"strict_fp32": summarize_stability_series(fp32_vals, seed=seed).to_dict()}
+                if fp32_vals
+                else {}
+            )
+            all_tr_rm = [tr for s in rm_sessions for tr in s.get("trials", [])]
+            clocks_rm = [
+                float(tr["telemetry"]["sm_clock_mhz_mean"])
+                for tr in all_tr_rm
+                if isinstance(tr.get("telemetry"), dict) and tr["telemetry"].get("sm_clock_mhz_mean") is not None
+            ]
+            cov_tels = [tr.get("telemetry") for tr in all_tr_rm if tr.get("telemetry") is not None]
+            cov_ratio_rm = (
+                sum(1 for t in cov_tels if t.get("coverage_ok")) / len(cov_tels)
+                if cov_tels
+                else None
+            )
+            sess_cfg_fp32 = {
+                s["session_id"]: {
+                    "strict_fp32": {
+                        "model": s["model"],
+                        "batch_size": s["batch_size"],
+                        "timing_subset_fingerprint": s["timing_subset_fingerprint"],
+                        "tf32_matmul_allowed": s["tf32_state"]["tf32_matmul_allowed"],
+                        "tf32_cudnn_allowed": s["tf32_state"]["tf32_cudnn_allowed"],
+                    }
+                }
+                for s in rm_sessions
+            }
+            sess_tr_fp32 = {
+                s["session_id"]: [
+                    {**tr, "condition": "strict_fp32"}
+                    for tr in s.get("trials", [])
+                    if tr.get("policy") == "strict_fp32"
+                ]
+                for s in rm_sessions
+            }
+            stab_audit = evaluate_performance_stability(
+                condition_summaries=fp32_cond_sum,
+                reference_condition="strict_fp32",
+                paired_comparisons={},
+                condition_configs=sess_cfg_fp32[rm_sessions[0]["session_id"]] if rm_sessions else {},
+                parity_checks={},
+                telemetry_coverage_ratio=cov_ratio_rm,
+                clock_observations_mhz=clocks_rm if clocks_rm else None,
+                thresholds=thresholds,
+                is_gpu_hardware_run=is_gpu_run,
+                session_condition_configs=sess_cfg_fp32,
+                session_declared_conditions={s["session_id"]: ["strict_fp32"] for s in rm_sessions},
+                session_trials=sess_tr_fp32,
+                session_parity_checks=None,
+            )
+            agg["fp32_stability_audit"] = stab_audit
+            stability_audits[rm] = stab_audit
+            adaptive_reeval_only[rm] = agg
+
+            # Emit flat CSV rows for each session and policy + pooled summary
+            for ps in agg.get("per_session_summaries", []):
+                for pol_k, pol_s in (ps.get("policy_summaries") or {}).items():
+                    flat_reeval_records.append(
+                        {
+                            "experiment": "exp_g_baseline_stability",
+                            "scope": f"adaptive_reeval_{ps['session_id']}",
+                            "model": rm,
+                            "batch_size": cfg.primary_batch_size,
+                            "condition": pol_k,
+                            "pid": ps.get("pid"),
+                            "n_samples": pol_s["n_samples"],
+                            "mean_ms": pol_s["mean"],
+                            "median_ms": pol_s["median"],
+                            "std_ms": pol_s["std"],
+                            "cv_pct": pol_s["cv_pct"],
+                            "iqr_ms": pol_s["iqr"],
+                            "p95_ms": pol_s["p95"],
+                            "ci95_low_ms": pol_s["ci95_low"],
+                            "ci95_high_ms": pol_s["ci95_high"],
+                            "comparability_valid": agg["comparability_valid"],
+                            "fp32_stability_status": stab_audit.get("overall_status"),
+                        }
+                    )
+            if agg.get("comparability_valid") and isinstance(agg.get("policy_summaries"), dict):
+                for pol_k, pol_s in agg["policy_summaries"].items():
+                    flat_reeval_records.append(
+                        {
+                            "experiment": "exp_g_baseline_stability",
+                            "scope": "adaptive_reeval_pooled",
+                            "model": rm,
+                            "batch_size": cfg.primary_batch_size,
+                            "condition": pol_k,
+                            "pid": "pooled_3_sessions",
+                            "n_samples": pol_s["n_samples"],
+                            "mean_ms": pol_s["mean"],
+                            "median_ms": pol_s["median"],
+                            "std_ms": pol_s["std"],
+                            "cv_pct": pol_s["cv_pct"],
+                            "iqr_ms": pol_s["iqr"],
+                            "p95_ms": pol_s["p95"],
+                            "ci95_low_ms": pol_s["ci95_low"],
+                            "ci95_high_ms": pol_s["ci95_high"],
+                            "comparability_valid": True,
+                            "fp32_stability_status": stab_audit.get("overall_status"),
+                        }
+                    )
+
+        total_wall_s = time.perf_counter() - t_exp_start
+        return {
+            "experiment": "exp_g_baseline_stability",
+            "mode": cfg.mode,
+            "device": str(device),
+            "total_duration_s": round(total_wall_s, 2),
+            "tf32_state": tf32_state,
+            "dataset": cfg.dataset,
+            "dataset_fingerprint": first_dataset_info.get("timing_subset_fingerprint"),
+            "dataset_info": first_dataset_info,
+            "primary_model": cfg.primary_model,
+            "primary_batch_size": cfg.primary_batch_size,
+            "telemetry_overhead": None,
+            "primary_analysis": {},
+            "primary_sessions": [],
+            "process_isolation": None,
+            "control_analyses": {},
+            "control_sessions": {},
+            "extended_batch_sizes": {},
+            "timing_methodology": None,
+            "workload_history": None,
+            "operator_profiling": None,
+            "adaptive_reevaluation": adaptive_reeval_only,
+            "adaptive_stability_audits": stability_audits,
+            "records": flat_reeval_records,
+        }
 
     # 1) Measure telemetry overhead (Stage B) via randomized paired test
     telemetry_overhead_report: dict[str, Any] | None = None

@@ -702,6 +702,7 @@ def run_benchmark_suite(
                             cm: ca.get("regression_audit")
                             for cm, ca in payload.get("control_analyses", {}).items()
                         },
+                        "adaptive_reevaluation": payload.get("adaptive_stability_audits", {}),
                     },
                 ),
             ]:
@@ -724,6 +725,9 @@ def run_benchmark_suite(
             all_sess = list(payload.get("primary_sessions", []))
             for slist in payload.get("control_sessions", {}).values():
                 all_sess.extend(slist)
+            if not all_sess:
+                for rd in payload.get("adaptive_reevaluation", {}).values():
+                    all_sess.extend(rd.get("sessions", []))
             for sess in all_sess:
                 for tr in sess.get("trials", []):
                     tel = tr.get("telemetry") or {}
@@ -733,7 +737,7 @@ def run_benchmark_suite(
                             "pid": tr.get("pid"),
                             "model": tr.get("model"),
                             "batch_size": tr.get("batch_size"),
-                            "condition": tr.get("condition"),
+                            "condition": tr.get("condition") or tr.get("policy"),
                             "trial_index": tr.get("trial_index"),
                             "execution_position": tr.get("execution_position"),
                             "elapsed_s": tr.get("elapsed_s"),
@@ -760,7 +764,7 @@ def run_benchmark_suite(
                                 "session_id": tr.get("session_id"),
                                 "model": tr.get("model"),
                                 "batch_size_nominal": tr.get("batch_size"),
-                                "condition": tr.get("condition"),
+                                "condition": tr.get("condition") or tr.get("policy"),
                                 "trial_index": tr.get("trial_index"),
                                 "batch_index": b_idx,
                                 "actual_batch_size": b_sz,
