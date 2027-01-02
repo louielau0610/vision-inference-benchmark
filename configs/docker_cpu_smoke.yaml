@@ -1,0 +1,50 @@
+# Fast offline synthetic CPU smoke benchmark for container quickstart & CI (~15-30s, zero network required).
+name: docker_cpu_smoke
+seed: 42
+device: cpu
+pretrained: false
+allow_tf32: false
+randomize_order: true
+output_dir: results/docker_cpu_smoke
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: true
+  models: [mobilenet_v3_large]
+  batch_sizes: [1, 2, 4]
+  precisions: [fp32]
+  warmup_iters: 1
+  timed_iters: 3
+  num_trials: 3
+  input_size: 224
+  include_e2e_transfer: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: true
+  models: [mobilenet_v3_large]
+  strategies: [sequential, per_image, cross_image, dynamic_microbatch]
+  regions_per_image: [1, 4]
+  num_images: 2
+  max_batch_size: 4
+  precision: fp32
+  warmup_trials: 1
+  num_trials: 3
+  dataset: synthetic_regions
+
+backend_comparison:
+  enabled: true
+  models: [mobilenet_v3_large]
+  backends: [pytorch_eager, onnxruntime]
+  batch_sizes: [1, 4]
+  precisions: [fp32]
+  warmup_iters: 1
+  timed_iters: 3
+  num_trials: 3
+  strict_no_cpu_fallback: true
+
+profiling:
+  enabled: false

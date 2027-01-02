@@ -1,20 +1,58 @@
-# Keep Docker build contexts lean and avoid baking mutable local data or virtualenvs into images.
+# Exclude VCS, datasets, caches, large artifacts, secrets, and local environments from Docker build context.
 .git
 .gitignore
+.gitattributes
+.github
+
+# Local virtual environments and Python caches
 .venv
 venv
-__pycache__
-*.py[cod]
+ENV
+env
+**/__pycache__
+**/*.py[cod]
+*.egg-info
 .pytest_cache
 .ruff_cache
 .mypy_cache
+.coverage
+htmlcov
 build
 dist
-*.egg-info
-data/
-cache/
-results/
-assets/*.png
-notebooks/.ipynb_checkpoints
-*.log
-*.tmp
+
+# Never bundle historical results, datasets, weights, or local outputs into container images
+results
+outputs
+data
+cache
+.cache
+weights
+assets
+notebooks
+
+# Binary weights, traces, and archives
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.trt
+*.engine
+*.bin
+*.safetensors
+*.tar
+*.tgz
+*.tar.gz
+*.zip
+*.trace.json
+
+# Secrets, local env files, and IDE junk
+.env
+.env.*
+*secret*
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+.vscode
+.idea
+*.swp

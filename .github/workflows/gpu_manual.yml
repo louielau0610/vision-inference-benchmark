@@ -1,0 +1,43 @@
+# Manual-only GPU validation workflow.
+# Never runs automatically on pull requests and never pretends a CPU runner is a GPU runner.
+# Intended strictly for manual dispatch when an explicit NVIDIA GPU runner label is provisioned.
+name: GPU Smoke Validation (Manual Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: "Explicit self-hosted NVIDIA GPU runner label"
+        required: true
+        default: "self-hosted-nvidia-gpu"
+      image_tag:
+        description: "Local Docker tag for the CUDA 12.6 image"
+        required: false
+        default: "vision-inference-benchmark:manual-cuda"
+
+jobs:
+  gpu-smoke:
+    name: NVIDIA CUDA Container Smoke Validation
+    runs-on: ${{ inputs.runner_label }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run NVIDIA CUDA container smoke validation (fails fast if GPU/ORT-CUDA/NVML unavailable)
+        run: |
+          bash scripts/docker_smoke_test.sh \
+            --mode gpu-smoke \
+            --image-tag "${{ inputs.image_tag }}" \
+            --output-dir "outputs/manual_gpu_smoke"
+
+      - name: Upload GPU smoke summary artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-gpu-smoke-artifacts
+          retention-days: 7
+          path: |
+            outputs/manual_gpu_smoke/environment.json
+            outputs/manual_gpu_smoke/report.md
+            outputs/manual_gpu_smoke/suite_manifest.json
+            outputs/manual_gpu_smoke/gpu_smoke_summary.json

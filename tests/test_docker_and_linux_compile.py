@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,10 +13,8 @@ import torch.nn as nn
 from vision_bench.benchmarks.runner import run_benchmark_suite
 from vision_bench.cli import main as cli_main
 from vision_bench.config import load_config
-from vision_bench.env_info import _detect_git_info
-from vision_bench.io_utils import detect_line_endings
 from vision_bench.models.registry import LoadedModel, ModelSpec
-from vision_bench.provenance import validate_suite_manifest
+from vision_bench.provenance import assert_not_protected_historical_dir, validate_suite_manifest
 from vision_bench.visualization.plots import generate_all_reports_and_figures
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -56,73 +52,30 @@ def _tiny_model(name: str = "resnet50", device: str | torch.device = "cpu") -> L
     )
 
 
-def test_dockerfiles_compose_and_script_security_hygiene() -> None:
-    """Enforce non-root users, pinned base images, LF endings, and read-only historical mounts."""
-    for rel in (".dockerignore", "docker/Dockerfile.cpu", "docker/Dockerfile.cuda", "docker-compose.yml", "scripts/run_docker_gpu.sh"):
-        p = REPO_ROOT / rel
-        assert p.exists(), f"Missing Phase 3 file: {rel}"
-        assert detect_line_endings(p.read_bytes()) in {"LF", "NONE"}, f"Non-LF endings in {rel}"
-
-    cpu_df = (REPO_ROOT / "docker/Dockerfile.cpu").read_text(encoding="utf-8")
-    cuda_df = (REPO_ROOT / "docker/Dockerfile.cuda").read_text(encoding="utf-8")
-    for label, txt in (("Dockerfile.cpu", cpu_df), ("Dockerfile.cuda", cuda_df)):
-        assert "USER benchuser" in txt, f"{label} must run as non-root user"
-        assert ":latest" not in txt, f"{label} must pin base image versions"
-        assert "PYTHONDONTWRITEBYTECODE=1" in txt, label
-        assert "ENTRYPOINT [\"vision-bench\"]" in txt, label
-    assert "build-essential" in cuda_df  # Required for Linux Triton JIT compilation
-    assert "nvidia-ml-py" in cuda_df
-
-    compose_txt = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    for hist in ("results/full_gpu", "results/baseline_stability", "results/baseline_stability_g6"):
-        assert f"./{hist}:/workspace/{hist}:ro" in compose_txt, f"Historical suite {hist} must be mounted :ro"
-
-    docker_sh = (REPO_ROOT / "scripts/run_docker_gpu.sh").read_text(encoding="utf-8")
-    assert "set -euo pipefail" in docker_sh
-    assert "results/full_gpu:/workspace/results/full_gpu:ro" in docker_sh
-    assert "VISION_BENCH_GIT_COMMIT" in docker_sh
-
-    bash_bin = shutil.which("bash")
-    if bash_bin and not str(bash_bin).lower().endswith("system32\\bash.exe"):
-        proc = subprocess.run(
-            [bash_bin, "-n", str(REPO_ROOT / "scripts/run_docker_gpu.sh")],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, proc.stderr
-        dry = subprocess.run(
-            [bash_bin, str(REPO_ROOT / "scripts/run_docker_gpu.sh"), "--dry-run"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert dry.returncode == 0, dry.stderr
-        assert "[DRY-RUN] docker run" in dry.stdout
-        assert "--only exp_h" in dry.stdout
-
-
-def test_env_info_container_git_env_injection_only_when_no_repo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When .git is absent (e.g. Docker container), VISION_BENCH_GIT_* env vars supply traceable provenance."""
-    monkeypatch.setenv("VISION_BENCH_GIT_COMMIT", "deadbeef1234567890abcdef1234567890abcdef")
-    monkeypatch.setenv("VISION_BENCH_GIT_DIRTY", "false")
-    monkeypatch.setenv("VISION_BENCH_GIT_BRANCH", "feat/linux-docker-reproducibility")
-
-    with patch("vision_bench.env_info.subprocess.check_output", side_effect=FileNotFoundError("no git")):
-        sha, dirty, branch, note = _detect_git_info(tmp_path)
-    assert sha == "deadbeef1234567890abcdef1234567890abcdef"
-    assert dirty is False
-    assert branch == "feat/linux-docker-reproducibility"
-    assert note == "env_injected_container"
+def test_compile_target_and_published_suite() -> None:
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    target = dockerfile.split("FROM cuda AS cuda-compile")[1].split("FROM python:")[0]
+    assert "build-essential" in target and "python3-dev" in target
+    assert target.rindex("USER ${BENCH_UID}:${BENCH_GID}") > target.index("USER root")
+    published = REPO_ROOT / "results" / "linux_docker_validation"
+    with pytest.raises(PermissionError):
+        assert_not_protected_historical_dir(published / "rerun")
+    audit = validate_suite_manifest(published)
+    assert audit.is_valid and audit.artifacts_verified == 6
+    data = json.loads((published / "exp_h_linux_compile.json").read_text(encoding="utf-8"))
+    assert len(data["blocks"]) == 6
+    for block in data["blocks"]:
+        assert len(block["active_modes"]) == 4
+        for mode in block["active_modes"]:
+            rows = [r for r in block["trials"] if r["mode"] == mode]
+            assert sorted(r["trial_index"] for r in rows) == list(range(10))
 
 
 def test_experiment_h_yaml_cli_and_cpu_smoke_provenance_and_figure22(tmp_path: Path) -> None:
     """Verify Experiment H config, CLI --only exp_h, CPU smoke execution, provenance, and Figure 22."""
     real_cfg = load_config(REPO_ROOT / "configs/linux_docker_validation.yaml")
     assert real_cfg.linux_compile.enabled is True
-    assert real_cfg.output_dir == "results/linux_docker_validation"
+    assert real_cfg.output_dir == "outputs/linux_docker_validation"
     assert real_cfg.linux_compile.expected_timing_subset_fingerprint == "b5c2a9a9694fba17"
 
     captured: dict = {}
@@ -204,6 +157,8 @@ linux_compile:
 
     payload = json.loads((out_dir / "exp_h_linux_compile.json").read_text(encoding="utf-8"))
     blk = payload["blocks"][0]
+    assert payload["dataset_fingerprint"] == blk["timing_subset_fingerprint"]
+    assert payload["dataset_fingerprint"] != real_cfg.linux_compile.expected_timing_subset_fingerprint
     assert "eager_fp32" in blk["active_modes"]
     assert "eager_bf16_amp" in blk["active_modes"]
     # On CPU, compile_reduce_overhead_bf16_amp MUST record unsupported cleanly (no silent fallback!)

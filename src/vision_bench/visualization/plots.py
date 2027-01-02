@@ -1155,12 +1155,38 @@ def _write_markdown_report(
 
         reeval = exp_g.get("adaptive_reevaluation", {})
         if reeval:
+            from vision_bench.metrics.stability import audit_historical_adaptive_reevaluation
+
             lines.extend(["### Controlled Adaptive Precision Re-evaluation (250-Image Timing Subset)", ""])
             lines.append(
                 "| Model | Strict FP32 (ms) | Static BF16 AMP (ms) | Adaptive τ=0.02 (ms) | Static Speedup | Adaptive Speedup | Overhead vs Static (%) |"
             )
             lines.append("|---|---:|---:|---:|---:|---:|---:|")
+            unverifiable_models: list[str] = []
+            suppressed_notes: list[str] = []
             for rm, rd in reeval.items():
+                hist_audit = audit_historical_adaptive_reevaluation(rd)
+                is_suppressed = (
+                    rd.get("comparability_valid") is False
+                    or rd.get("policy_summaries") is None
+                    or rd.get("pooled_estimates_status") == "suppressed_non_comparable"
+                    or hist_audit.get("status") == "FAIL"
+                )
+                if is_suppressed:
+                    n_disc = len(rd.get("comparability_discrepancies") or hist_audit.get("discrepancies") or [])
+                    lines.append(
+                        f"| `{rm}` | *Suppressed* | *Suppressed* | *Suppressed* | "
+                        f"*Suppressed* | *Suppressed (non-comparable, {n_disc} issue(s))* | *Suppressed* |"
+                    )
+                    suppressed_notes.append(
+                        f"- **`{rm}`**: Pooled speedups, confidence intervals, and paired statistics "
+                        f"suppressed because cross-session comparability failed (`{n_disc}` discrepancy/discrepancies)."
+                    )
+                    continue
+                if hist_audit.get("historical_legacy_schema") and hist_audit.get("status") == "UNVERIFIABLE":
+                    unverifiable_models.append(
+                        f"`{rm}` (missing legacy fields: {', '.join(hist_audit.get('unverifiable_fields', []))})"
+                    )
                 lp = rd["low_precision"]
                 tau = rd["margin_threshold"]
                 ps = rd["policy_summaries"]
@@ -1177,6 +1203,18 @@ def _write_markdown_report(
                     f"{rd['adaptive_overhead_vs_static_pct']:+.2f}% |"
                 )
             lines.append("")
+            if suppressed_notes:
+                lines.extend(suppressed_notes)
+                lines.append("")
+            if unverifiable_models:
+                lines.append(
+                    "> **Historical Schema Comparability Note**: Present trial-level pairing passed, "
+                    "but per-session TF32/fingerprint/reliability metadata was not persisted in this "
+                    "historical artifact and is explicitly `UNVERIFIABLE`: "
+                    + "; ".join(unverifiable_models)
+                    + "."
+                )
+                lines.append("")
 
     if exp_g6:
         lines.extend(["## Experiment G6 — Isolated-Process Memory Residency Ablation", ""])

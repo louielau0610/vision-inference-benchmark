@@ -1,63 +1,24 @@
-# Linux Containerization & Native Triton `torch.compile` Validation (Experiment H)
+# Experiment H — Linux inference with torch.compile
 
-This document details the production container architecture, non-root security and read-only provenance guarantees, and real GPU measurements from **Experiment H** (`exp_h_linux_compile`) executed inside a Linux CUDA Docker container with native **Triton 3.2.0** (`PyTorch 2.6.0+cu124`).
+The largest speedup in this run occurred at batch size one on ResNet-50. Over a pass of 64 single-image calls, `reduce-overhead` took 92.45 ms versus 467.57 ms for eager FP32. That 5.06× ratio combines a change in precision with compilation. The eager BF16 pass took 764.72 ms.
 
----
+At batch size 32, ViT-B/16 took 591.76 ms with `reduce-overhead` and 675.37 ms with eager BF16. The incremental speedup was 1.14×. The first compiled pass took 18.43 s, so short jobs may be faster in eager mode.
 
-## 1. Motivation & Experimental Context
+![Measured throughput and first-pass costs](../assets/fig22_linux_docker_triton_compile.png)
 
-Earlier Windows-native measurements (Experiment D in `results/full_gpu/`) exposed two structural gaps in cross-platform ML systems deployment:
+## Measurement protocol
 
-1. **Compiler Stack Parity**: PyTorch's TorchInductor backend depends on native Linux **Triton** for fused GPU kernel generation and CUDA Graph tree lowering (`mode="reduce-overhead"`). On Windows without native Triton, `torch.compile` regressed on `ViT-B/16` (`0.63×–0.82×` at `B=8, 32`).
-2. **Containerized Cross-Platform Reproducibility**: Publishing SHA-256 verified benchmark suites generated on Windows must remain byte-verifiable inside immutable Linux containers with zero silent mutation of historical results.
+The [archived run](../results/linux_docker_validation/) used a GeForce RTX 4060 Laptop GPU under Linux on WSL2, Docker, Python 3.11.11, PyTorch 2.6.0+cu124, CUDA 12.4 and Triton 3.2.0. The [original build recipe](https://github.com/louielau0610/vision-inference-benchmark/blob/d4570f4e73d457ff8d8c19cbf8671e61847744ac/docker/Dockerfile.cuda) documents that environment. The current CUDA 12.6 image is a different environment.
 
-Experiment H closes both gaps in an isolated output suite (`results/linux_docker_validation/`) without modifying any historical artifact under `results/full_gpu/`, `results/baseline_stability/`, or `results/baseline_stability_g6/`.
+- Batch size 1 uses the first 64 images of the 250-image held-out Imagenette timing subset. Batch sizes 8 and 32 use all 250, including the final partial batch. Compare modes within each block.
+- A pass covers all preloaded inputs. Steady-state CUDA event timing excludes input loading, the first pass, warmup and the separate prediction check. FP32 comparisons disable TF32.
+- Each of six blocks interleaves four modes over ten paired trials. Speedups divide mean baseline time by mean candidate time. The 95% bootstrap intervals describe within-run variability on this host.
+- First-pass wall time includes lazy compilation and inference. The compiler cache may already be warm. Break-even estimates divide extra first-pass time by steady-state savings relative to eager BF16 and assume those savings persist.
+- Both compiled modes matched eager BF16 Top-1 predictions on the measured inputs. The table counts disagreements against FP32. This check does not establish full-dataset accuracy or bitwise equality.
 
----
+## Results
 
-## 2. Container Architecture & Security Design
-
-Two Dockerfiles under [`docker/`](../docker/) separate lightweight stdlib auditing from full GPU compiler execution:
-
-| Image / Target | Base Image | Installed Stack | Non-Root User | Primary Use |
-|---|---|---|---|---|
-| `docker/Dockerfile.cpu` (`--target audit`) | `python:3.12.9-slim-bookworm` | `vision_bench` (`--no-deps`), `pytest` | `benchuser` (`uid=10001`) | Fast CI & offline SHA-256 provenance verification across all committed suites |
-| `docker/Dockerfile.cpu` (`--target cpu-full`) | `python:3.12.9-slim-bookworm` | CPU PyTorch, `torchvision`, `onnxruntime`, dev tools | `benchuser` (`uid=10001`) | Reproducible Linux CPU testing and offline figure regeneration |
-| `docker/Dockerfile.cuda` | `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime` | PyTorch `2.6.0+cu124`, **Triton `3.2.0`**, `build-essential`, `nvidia-ml-py` | `benchuser` (`uid=10001`) | Native Linux Inductor/Triton + CUDAGraph GPU benchmarking with live NVML telemetry |
-
-Key hardening guarantees:
-
-- **Non-root execution**: Every container runs as `benchuser` (`uid=10001`) with writable scratch caches (`/tmp/triton`, `/tmp/torchinductor`, `/tmp/matplotlib`).
-- **Read-only historical mounts**: [`docker-compose.yml`](../docker-compose.yml) and [`scripts/run_docker_gpu.sh`](../scripts/run_docker_gpu.sh) bind-mount `data/`, `cache/`, and historical result suites (`results/full_gpu`, `results/baseline_stability`, `results/baseline_stability_g6`) strictly `:ro`.
-- **Honest container provenance**: Because `.git` is excluded by `.dockerignore` for clean build contexts, [`src/vision_bench/env_info.py`](../src/vision_bench/env_info.py) records `in_container=True`, `container_runtime="docker"`, `triton_version`, and accepts host-injected `VISION_BENCH_GIT_COMMIT` / `VISION_BENCH_GIT_BRANCH` / `VISION_BENCH_GIT_DIRTY` **only** when running inside a container without `.git` (explicitly tagged `git_status_note="env_injected_container"`).
-- **Cross-OS byte verification**: Inside `vision-bench:audit` (`uid=10001`, Linux), read-only `vision-bench provenance` verifies **43 / 43** committed artifacts across all four suites (`full_gpu` 20/20, `baseline_stability` 9/9, `baseline_stability_g6` 8/8, `linux_docker_validation` 6/6) with zero checksum mismatches.
-
----
-
-## 3. Experiment H Protocol
-
-- **Commit / Working Tree**: `d4570f4e73d4` (`git_dirty=False`, `env_injected_container`)
-- **Runtime**: `Linux-6.6.114.1-microsoft-standard-WSL2-x86_64-with-glibc2.35`, Docker container (`uid=10001`), Python `3.11.11`, PyTorch `2.6.0+cu124`, **Triton `3.2.0`**, NVIDIA GeForce RTX 4060 Laptop GPU (`8188 MiB`, Ada Lovelace `SM 8.9`, Driver `617.14`)
-- **Reference Precision & Inputs**: Strict FP32 (`allow_tf32=False`, `cudnn_allow_tf32=False`), pre-staged GPU inputs from the exact stratified Imagenette2-320 held-out timing subset (`timing_subset_fingerprint = b5c2a9a9694fba17`, `n=250` for `B ∈ {8, 32}`, prefix `n=64` for `B=1`)
-- **Modes Compared**:
-  1. `eager_fp32` — Strict FP32 reference (`autocast(enabled=False)`)
-  2. `eager_bf16_amp` — Eager `torch.amp.autocast("cuda", dtype=torch.bfloat16)`
-  3. `compile_default_bf16_amp` — `torch.compile(backend="inductor", mode="default")` + BF16 AMP (Triton kernel fusion, host dispatch)
-  4. `compile_reduce_overhead_bf16_amp` — `torch.compile(backend="inductor", mode="reduce-overhead")` + BF16 AMP (Triton fusion + CUDAGraph trees, `torch.compiler.cudagraph_mark_step_begin()` and `.clone()` to prevent output aliasing)
-- **Randomization & Isolation**:
-  - `torch._dynamo.reset()` runs strictly once before and after each `(model, batch_size)` block — never between sibling compiled modes within a block — preventing cross-mode Dynamo cache invalidation.
-  - Cold compile + first full pass (including tail batch shapes) is timed separately and excluded from steady-state statistics, followed by `3` warmup passes and `K=10` balanced randomized-block steady-state trials (`240` timed passes total).
-  - Ratio-of-means speedups use paired block bootstrap 95% confidence intervals (`B=2000` resamples); live 10 Hz NVML telemetry runs continuously across all 6 blocks (`19/20` fields live; `power_limit_w` explicitly logged `null` as `NVMLError_NotSupported`, matching native Windows).
-
----
-
-## 4. Measured Results
-
-![Experiment H Linux Docker Triton Compile](assets/fig22_linux_docker_triton_compile.png)
-
-### 4.1 Steady-State Latency, Throughput & Speedup (`K=10` Randomized Blocks)
-
-| Model | B | N | Mode | Cold + 1st Pass (s) | Steady Mean (ms) | Median (ms) | CV (%) | Throughput (img/s) | Speedup vs. FP32 (95% CI) | Speedup vs. BF16 Eager | Break-Even Passes | Peak VRAM (MiB) | Flips vs. FP32 |
+| Model | B | N | Mode | First pass (s) | Steady Mean (ms) | Median (ms) | CV (%) | Throughput (img/s) | Speedup vs. FP32 (95% CI) | Speedup vs. BF16 Eager | Break-Even Passes | Peak VRAM (MiB) | Flips vs. FP32 |
 |---|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
 | `resnet50` | 1 | 64 | `eager_fp32` | 1.07 | 467.57 | 468.42 | 11.86 | 136.9 | 1.00× `[1.00, 1.00]` | 1.64× | — | 467.4 | 0 |
 | `resnet50` | 1 | 64 | `eager_bf16_amp` | 1.49 | 764.72 | 753.31 | 10.12 | 83.7 | **0.61×** `[0.54, 0.68]` | 1.00× | — | 451.5 | 0 |
@@ -84,41 +45,34 @@ Key hardening guarantees:
 | `vit_b_16` | 32 | 250 | `compile_default_bf16_amp` | 35.08 | 599.88 | 586.21 | 6.95 | 416.8 | 2.84× `[2.74, 2.91]` | 1.13× | 455.1 | 1616.7 | 0 |
 | `vit_b_16` | 32 | 250 | `compile_reduce_overhead_bf16_amp` | 18.43 | **591.76** | **590.92** | **2.74** | **422.5** | **2.88×** `[2.84, 2.91]` | **1.14×** | **211.8** | **1477.4** | **0** |
 
-*\*Telemetry-diagnosed host-dispatch stall in `vit_b_16_B8` `compile_default_bf16_amp` Trial 9 (`2423.2 ms` vs. median `1087.1 ms`); see Section 4.3.*
+The default compiled ViT-B/16 run at batch size 8 averaged 1,247.82 ms, slower than eager BF16 at 1,204.95 ms. The 2,423 ms trial remains in the mean. Wall time and sampled clocks alone cannot establish why that trial was slow. The compiler settings can affect fusion, launch overhead and graph capture together. This experiment does not measure their individual contributions.
 
-### 4.2 Architectural Decomposition: Kernel Fusion vs. CUDA Graph Replay
+## Reproduce or inspect
 
-Comparing `compile_default_bf16_amp` (Triton kernel fusion only) against `compile_reduce_overhead_bf16_amp` (Triton fusion + CUDAGraph trees) isolates two distinct bottlenecks:
-
-1. **Launch-Bound Regime (`B=1`, `64` single-image calls/pass)**:
-   - Eager `BF16 AMP` is actually **slower than Eager FP32** on both models (`0.61×` on `ResNet-50`, `0.73×` on `ViT-B/16`) because per-operator Python autocast wrapper overhead dominates tiny `B=1` kernels.
-   - Adding Triton fusion alone (`default`) recovers `1.29×` (`ResNet-50`) and `1.20×` (`ViT-B/16`) vs. FP32.
-   - Adding CUDAGraph trees (`reduce-overhead`) collapses host dispatch, boosting `ResNet-50 B=1` by **`5.06×` vs. FP32 / `8.27×` vs. Eager BF16** (`92.45 ms`, **`CV = 0.29%`**, down from `11.86%` eager jitter!) and `ViT-B/16 B=1` by **`1.96×` vs. FP32 / `2.69×` vs. Eager BF16** (`270.61 ms`, `CV = 2.06%`). Break-even occurs in just **`16.1`–`32.9` passes**.
-2. **Compute-Bound Regime (`B=32`, `8` batches incl. tail `26`)**:
-   - `compile_default` (`181.5 ms` ResNet-50 / `599.9 ms` ViT-B/16) and `compile_reduce_overhead` (`178.7 ms` / `591.8 ms`) converge within `1.4%–1.5%`, demonstrating that **Triton operator fusion** (e.g., fused Conv-BN-ReLU / LayerNorm-Linear epilogues) accounts for >95% of the `B=32` speedup (`3.10×` vs. FP32 / `+35.7%` vs. Eager BF16 on ResNet-50; `2.88×` vs. FP32 / `+14.1%` vs. Eager BF16 on ViT-B/16), while also cutting peak VRAM by `161–166 MiB` via eliminated intermediate materializations.
-3. **Numerical Parity**: Across all 6 `(model, batch_size)` blocks, compiled modes introduce **zero additional Top-1 flips** relative to `eager_bf16_amp` (`0/64` at `B=1`, `1/250` on ResNet-50 `B=8,32`, `0/250` on ViT-B/16 `B=8,32`; max logit delta vs. eager BF16 `0.0625–0.0938`).
-
-### 4.3 Live NVML Telemetry & WSL2 Host-Stall Diagnosis
-
-- **Synchronization fidelity**: Across all `240` trials inside WSL2 Docker, same-pass wall-clock minus CUDA-event overhead averaged **`T3 - T2 = +0.349 ms` (`std = 0.310 ms`)**, modest relative to native Windows (`+0.104 ms`) due to the `/dev/dxg` WDDM paravirtualization layer.
-- **Diagnosing `vit_b_16_B8` `compile_default` Trial 9 (`2423.2 ms`)**: All raw trials are retained without outlier removal. Live 10 Hz NVML telemetry recorded **higher SM clock (`2522 MHz` vs. `2373 MHz`) alongside halved GPU power (`42.5 W` vs. `67.1–75.7 W`) and halved GPU utilization (`43.6%` vs. `95.9%–99.4%`)** during Trial 9 — proving **host/WSL2 submission starvation** rather than GPU thermal throttling. By contrast, CUDAGraph-backed `compile_reduce_overhead` in the identical interleaved block exhibited zero stalls (`CV = 2.62%`, `mean = 1088.2 ms` vs. `compile_default` median `1087.1 ms`).
-- **Thermal state**: Laptop GPU temperatures reached `78–81 °C` (`70–75 W` draw) with `hw_thermal_slowdown` and `sw_power_cap` observed in `B=8` and `B=32` blocks; balanced randomized-block ordering ensures all four modes share the same thermal trajectory within each block.
-
----
-
-## 5. Reproduction Commands
+Verify the six published artifacts without a GPU or PyTorch after a lightweight installation.
 
 ```bash
-# 1. Non-root Linux audit of all 4 committed suites (CPU-only, ~15s)
-docker build -f docker/Dockerfile.cpu --target audit -t vision-bench:audit .
-docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/full_gpu
-docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/baseline_stability
-docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/baseline_stability_g6
-docker run --rm -v "${PWD}/results:/workspace/results:ro" vision-bench:audit provenance --input results/linux_docker_validation
-
-# 2. Re-run Experiment H inside Linux CUDA Docker (requires NVIDIA Container Toolkit)
-bash scripts/run_docker_gpu.sh --output-dir results/linux_docker_validation_repro
-
-# 3. Regenerate Markdown report & Figure 22 from verified artifacts
-vision-bench report --input results/linux_docker_validation --figures-dir assets
+vision-bench provenance --input results/linux_docker_validation
 ```
+
+For a new run, use Linux, Docker BuildKit and NVIDIA Container Toolkit with a BF16-capable NVIDIA GPU. The optional `cuda-compile` stage extends the existing CUDA image with a compiler and Python headers. The first run needs network access for Imagenette and model weights unless both caches are populated. Do not compare results across software stacks as if only compiler flags changed.
+
+```bash
+mkdir -p data cache/torch outputs/exp_h
+docker build --target cuda-compile -t vision-bench:compile \
+  --build-arg GIT_COMMIT="$(git rev-parse HEAD)" \
+  --build-arg GIT_DIRTY="$(test -z "$(git status --porcelain)" && echo false || echo true)" \
+  --build-arg IMAGE_TAG=vision-bench:compile .
+docker run --rm --init --gpus all --user "$(id -u):$(id -g)" \
+  -v "$PWD/data:/workspace/data" -v "$PWD/cache/torch:/tmp/torch" \
+  -v "$PWD/outputs/exp_h:/workspace/outputs" vision-bench:compile \
+  run --only exp_h --config configs/linux_docker_validation.yaml \
+  --device cuda --output-dir /workspace/outputs
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/outputs/exp_h:/workspace/outputs" vision-bench:compile \
+  report --input /workspace/outputs --figures-dir /workspace/outputs/figures
+docker run --rm --network none -v "$PWD/outputs/exp_h:/workspace/outputs:ro" \
+  vision-bench:compile provenance --input /workspace/outputs
+```
+
+For a native Linux installation with the same prerequisites, use `vision-bench run --only exp_h --config configs/linux_docker_validation.yaml`. New runs default to `outputs/linux_docker_validation`. See [deployment](deployment.md) for the ordinary CPU and CUDA smoke tests.

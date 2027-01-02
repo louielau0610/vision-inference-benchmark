@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import hashlib
 import json
+import os
 import re
 import sys
 import uuid
@@ -34,6 +35,40 @@ PROVENANCE_SCHEMA_VERSION = "2.0"
 SUPPORTED_SCHEMA_VERSIONS = frozenset({"2.0"})
 VALID_PROVENANCE_ORIGINS = frozenset({"native", "migrated_legacy"})
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+LEGACY_16HEX_RE = re.compile(r"^[0-9a-fA-F]{16}$")
+
+ARRAY_FINGERPRINT_FORMAT_V2 = "sha256_dtype_shape_c_contiguous_v2"
+LEGACY_G6_LOGITS_FINGERPRINT_FORMAT = "legacy_prefix_32bytes_sha256_16hex_v1"
+PROTECTED_HISTORICAL_SUBDIRS: tuple[str, ...] = (
+    "full_gpu",
+    "baseline_stability",
+    "baseline_stability_g6",
+    "linux_docker_validation",
+)
+
+
+def assert_not_protected_historical_dir(
+    output_dir: Path,
+    *,
+    repo_root: Path | None = None,
+) -> None:
+    """Refuse accidental writes into published historical benchmark suites unless explicitly allowed."""
+    if os.environ.get("VISION_BENCH_ALLOW_HISTORICAL_WRITE") == "1":
+        return
+    root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
+    try:
+        resolved_out = output_dir.resolve()
+    except OSError:
+        resolved_out = output_dir.absolute()
+
+    for subdir in PROTECTED_HISTORICAL_SUBDIRS:
+        protected = (root / "results" / subdir).resolve()
+        if resolved_out == protected or protected in resolved_out.parents:
+            raise PermissionError(
+                f"Refusing to write into protected historical results directory '{output_dir}' "
+                f"(matches '{protected}'). Use an isolated output directory (e.g. results/custom_run) "
+                "or set VISION_BENCH_ALLOW_HISTORICAL_WRITE=1 only for intentional archival updates."
+            )
 
 
 def utc_now_iso() -> str:
@@ -70,6 +105,75 @@ def fingerprint_strings(items: list[str]) -> str:
         h.update(item.encode("utf-8"))
         h.update(b"\n")
     return h.hexdigest()[:16]
+
+
+def fingerprint_ndarray(arr: Any) -> str:
+    """Compute a full-array 64-hex SHA-256 digest covering dtype, shape, and all elements.
+
+    Normalizes array layout to C-contiguous order and canonical little-endian byte order
+    for multi-byte scalar dtypes so identical logical arrays yield identical digests
+    across memory layouts and platforms. Imports NumPy lazily so provenance auditing
+    remains stdlib-only when NumPy is not installed.
+    """
+    import numpy as np
+
+    a = np.asarray(arr)
+    if a.dtype.itemsize > 1 and a.dtype.byteorder in (">", "="):
+        canonical_dtype = a.dtype.newbyteorder("<")
+    else:
+        canonical_dtype = a.dtype
+    c_arr = np.ascontiguousarray(a, dtype=canonical_dtype)
+
+    header = json.dumps(
+        {
+            "format": ARRAY_FINGERPRINT_FORMAT_V2,
+            "dtype": canonical_dtype.str,
+            "shape": list(c_arr.shape),
+            "order": "C",
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    h = hashlib.sha256()
+    h.update(header)
+    h.update(b"\x00")
+    h.update(c_arr.tobytes(order="C"))
+    return h.hexdigest()
+
+
+def classify_logits_fingerprint(record: dict[str, Any]) -> dict[str, Any]:
+    """Classify a run record's logits_fingerprint format and coverage scope (v2 full-array vs legacy prefix)."""
+    fp = record.get("logits_fingerprint")
+    fmt = record.get("logits_fingerprint_format")
+    if fmt == ARRAY_FINGERPRINT_FORMAT_V2 and _is_valid_sha256(fp):
+        return {
+            "format": ARRAY_FINGERPRINT_FORMAT_V2,
+            "is_full_array_sha256": True,
+            "is_legacy_prefix": False,
+            "coverage_scope": "full_array_dtype_shape_c_contiguous_sha256",
+            "fingerprint": fp,
+        }
+    if fmt is None and isinstance(fp, str) and bool(LEGACY_16HEX_RE.match(fp)):
+        return {
+            "format": LEGACY_G6_LOGITS_FINGERPRINT_FORMAT,
+            "is_full_array_sha256": False,
+            "is_legacy_prefix": True,
+            "coverage_scope": "first_32_bytes_only_legacy_prefix_16hex",
+            "note": (
+                "Historical Phase 2.1 fingerprint hashed only the first 32 raw bytes "
+                "(8 float32 elements) of the logits array. Full-array numerical parity "
+                "was still verified at runtime via np.array_equal/np.abs on the complete array."
+            ),
+            "fingerprint": fp,
+        }
+    return {
+        "format": str(fmt) if fmt is not None else "unknown",
+        "is_full_array_sha256": False,
+        "is_legacy_prefix": False,
+        "coverage_scope": "unrecognized_or_missing",
+        "fingerprint": fp,
+    }
 
 
 def _is_valid_size_bytes(val: Any) -> bool:
@@ -179,6 +283,7 @@ class RunProvenance:
     resolved_config: dict[str, Any] = field(default_factory=dict)
     hardware_summary: dict[str, Any] = field(default_factory=dict)
     software_summary: dict[str, Any] = field(default_factory=dict)
+    deployment_context: dict[str, Any] = field(default_factory=dict)
     artifacts: list[ArtifactRecord] = field(default_factory=list)
     error_message: str | None = None
     notes: str = ""
@@ -235,9 +340,59 @@ def _summarize_env(env: EnvironmentReport) -> tuple[dict[str, Any], dict[str, An
         "cudnn_version": env.cudnn_version,
         "nvidia_driver_version": env.nvidia_driver_version,
         "onnxruntime_version": env.onnxruntime_version,
+        "onnxruntime_package": getattr(env, "onnxruntime_package", None),
+        "onnxruntime_providers": list(getattr(env, "onnxruntime_providers", []) or []),
+        "nvml_version": getattr(env, "nvml_version", None),
         "tensorrt_version": env.tensorrt_version,
     }
     return hw, sw
+
+
+def _build_deployment_context(
+    env: EnvironmentReport,
+    *,
+    requested_device: str | None,
+    effective_device: str,
+    resolved_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Build cleanly separated build-time vs runtime provenance context (zero secrets/tokens)."""
+    bm = dict(getattr(env, "build_metadata", {}) or {})
+    crt = dict(getattr(env, "container_runtime", {}) or {})
+    pkgs = dict(getattr(env, "resolved_packages", {}) or {})
+
+    req_backends: list[str] = []
+    for section in resolved_config.values():
+        if isinstance(section, dict) and isinstance(section.get("backends"), list):
+            req_backends.extend(str(b) for b in section["backends"])
+    if not req_backends:
+        req_backends = ["pytorch_eager"]
+
+    return {
+        "build_metadata": {
+            "available": bool(bm.get("available", False)),
+            "image_tag": bm.get("image_tag") or "unavailable",
+            "image_variant": bm.get("image_variant") or "unavailable",
+            "base_image": bm.get("base_image") or "unavailable",
+            "constraints_file": bm.get("constraints_file") or "unavailable",
+            "constraints_sha256": bm.get("constraints_sha256") or "unavailable",
+            "build_date_utc": bm.get("build_date_utc") or "unavailable",
+            "source_git_commit": bm.get("source_git_commit"),
+            "source_git_dirty": bm.get("source_git_dirty"),
+            "source_git_branch": bm.get("source_git_branch"),
+        },
+        "runtime_metadata": {
+            "in_container": bool(crt.get("in_container", False)),
+            "container_runtime": crt.get("runtime_indicator", "unknown"),
+            "uid": crt.get("uid"),
+            "gid": crt.get("gid"),
+            "non_root": crt.get("non_root"),
+            "requested_device": requested_device or effective_device,
+            "effective_device": effective_device,
+            "requested_backends": sorted(set(req_backends)),
+            "effective_backends": [],
+            "resolved_packages": pkgs,
+        },
+    }
 
 
 def load_suite_manifest(output_dir: Path) -> dict[str, Any]:
@@ -300,6 +455,8 @@ def begin_experiment_run(
     models: list[str],
     dataset: str,
     precision_modes: list[str],
+    *,
+    requested_device: str | None = None,
 ) -> tuple[RunProvenance, Path]:
     """Create an isolated run directory, write initial 'running' provenance, and register it."""
     run_id = generate_run_id(experiment_name)
@@ -312,6 +469,12 @@ def begin_experiment_run(
     write_json_canonical(cfg_path, resolved_config)
 
     hw, sw = _summarize_env(env)
+    deploy_ctx = _build_deployment_context(
+        env,
+        requested_device=requested_device,
+        effective_device=device,
+        resolved_config=resolved_config,
+    )
     prov = RunProvenance(
         schema_version=PROVENANCE_SCHEMA_VERSION,
         run_id=run_id,
@@ -333,6 +496,7 @@ def begin_experiment_run(
         resolved_config=resolved_config,
         hardware_summary=hw,
         software_summary=sw,
+        deployment_context=deploy_ctx,
         artifacts=[
             ArtifactRecord(
                 role="environment",
@@ -400,6 +564,27 @@ def finalize_experiment_run(
                     weights[mm["name"]] = mm["weights_version"]
             if weights:
                 prov.weights_versions = weights
+
+            # Record effective backends actually executed by the experiment payload
+            eff_backends: set[str] = set()
+            for rec in payload.get("records", []):
+                if not isinstance(rec, dict):
+                    continue
+                b_name = rec.get("backend")
+                if b_name and rec.get("status", "ok") == "ok":
+                    eff_p = (
+                        rec.get("actual_provider")
+                        or rec.get("effective_provider")
+                        or rec.get("actual_backend")
+                    )
+                    eff_backends.add(f"{b_name}({eff_p})" if eff_p else str(b_name))
+            if not eff_backends:
+                eff_backends.add("pytorch_eager")
+            if isinstance(prov.deployment_context, dict):
+                rt_meta = prov.deployment_context.setdefault("runtime_metadata", {})
+                rt_meta["effective_backends"] = sorted(eff_backends)
+                if "device" in payload and payload["device"]:
+                    rt_meta["effective_device"] = str(payload["device"])
 
         for role, top_path, run_copy in artifact_paths:
             if top_path.exists():

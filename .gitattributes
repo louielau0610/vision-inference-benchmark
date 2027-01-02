@@ -20,9 +20,8 @@ results/**/*.md text eol=lf
 *.ipynb text eol=lf
 *.svg text eol=lf
 Makefile text eol=lf
+Dockerfile text eol=lf
 LICENSE text eol=lf
-Dockerfile* text eol=lf
-.dockerignore text eol=lf
 
 # Binary assets must never undergo line-ending normalization.
 *.png binary

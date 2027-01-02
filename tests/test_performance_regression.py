@@ -9,10 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vision_bench.benchmarks.exp_g_stability import _aggregate_multisession_core
+from vision_bench.benchmarks.exp_g_stability import (
+    _aggregate_adaptive_reevaluation,
+    _aggregate_multisession_core,
+)
 from vision_bench.metrics.stability import (
     RegressionThresholds,
     analyze_execution_order_effect,
+    audit_historical_adaptive_reevaluation,
     block_bootstrap_paired_diff,
     block_bootstrap_paired_ratio_ci,
     evaluate_performance_stability,
@@ -20,7 +24,10 @@ from vision_bench.metrics.stability import (
     flag_outliers_and_sensitivity,
     paired_ratio_of_means_ci,
     summarize_stability_series,
+    validate_adaptive_reeval_sessions,
 )
+from vision_bench.visualization.plots import _write_markdown_report
+from vision_bench.visualization.stability_plots import plot_adaptive_controlled_reeval
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -375,3 +382,533 @@ def test_ratio_of_means_estimator_consistency_and_published_speedup_cis() -> Non
             assert sp_ci["point_estimate"] == pytest.approx(exp_sp, abs=1e-4)
             assert lo_band[0] <= sp_ci["ci95_low"] <= lo_band[1]
             assert hi_band[0] <= sp_ci["ci95_high"] <= hi_band[1]
+
+
+def _make_clean_adaptive_sessions(
+    *,
+    model: str = "vit_b_16",
+    batch_size: int = 32,
+    low_precision: str = "bf16_amp",
+    margin_threshold: float = 0.02,
+    num_sessions: int = 3,
+    num_trials: int = 4,
+) -> list[dict]:
+    """Build a clean multi-session adaptive_reevaluation fixture for fault-injection testing."""
+    static_key = f"static_{low_precision}"
+    adapt_key = f"adaptive_{low_precision}_margin_{margin_threshold:g}"
+    rel_base = {
+        "strict_fp32": {
+            "num_samples_timing_subset": 250,
+            "residual_top1_flips_vs_fp32": 0,
+            "residual_disagreement_rate_vs_fp32": 0.0,
+            "ground_truth_top1_acc_timing_subset": 0.904,
+            "fallback_rate": 0.0,
+            "fallback_samples": 0,
+            "total_samples": 250,
+            "zero_fallback_batches": 8,
+            "partial_fallback_batches": 0,
+            "full_fallback_batches": 0,
+        },
+        static_key: {
+            "num_samples_timing_subset": 250,
+            "residual_top1_flips_vs_fp32": 0,
+            "residual_disagreement_rate_vs_fp32": 0.0,
+            "ground_truth_top1_acc_timing_subset": 0.904,
+            "fallback_rate": 0.0,
+            "fallback_samples": 0,
+            "total_samples": 250,
+            "zero_fallback_batches": 8,
+            "partial_fallback_batches": 0,
+            "full_fallback_batches": 0,
+        },
+        adapt_key: {
+            "num_samples_timing_subset": 250,
+            "residual_top1_flips_vs_fp32": 0,
+            "residual_disagreement_rate_vs_fp32": 0.0,
+            "ground_truth_top1_acc_timing_subset": 0.904,
+            "fallback_rate": 0.008,
+            "fallback_samples": 2,
+            "total_samples": 250,
+            "zero_fallback_batches": 6,
+            "partial_fallback_batches": 2,
+            "full_fallback_batches": 0,
+        },
+    }
+    sessions = []
+    for s_idx in range(num_sessions):
+        sid = f"reeval_{model}_s{s_idx}"
+        trials = []
+        pos = 0
+        for t_idx in range(num_trials):
+            for pol, lat in (
+                ("strict_fp32", 1610.0 + s_idx * 3.0 + t_idx * 0.5),
+                (static_key, 638.0 + s_idx * 1.5 + t_idx * 0.3),
+                (adapt_key, 654.0 + s_idx * 1.5 + t_idx * 0.3),
+            ):
+                trials.append(
+                    {
+                        "session_id": sid,
+                        "model": model,
+                        "batch_size": batch_size,
+                        "policy": pol,
+                        "trial_index": t_idx,
+                        "execution_position": pos,
+                        "latency_ms": lat,
+                    }
+                )
+                pos += 1
+        sessions.append(
+            {
+                "session_id": sid,
+                "pid": 10000 + s_idx,
+                "model": model,
+                "batch_size": batch_size,
+                "low_precision": low_precision,
+                "margin_threshold": margin_threshold,
+                "expected_trials_per_session": num_trials,
+                "tf32_state": {"tf32_matmul_allowed": False, "tf32_cudnn_allowed": False},
+                "timing_subset_fingerprint": "b5c2a9a9694fba17",
+                "reliability_250": copy.deepcopy(rel_base),
+                "trials": trials,
+            }
+        )
+    return sessions
+
+
+def _assert_pooled_estimates_suppressed(agg: dict) -> None:
+    assert agg["comparability_valid"] is False
+    assert agg["comparability_status"] == "FAIL"
+    assert agg["pooled_estimates_status"] == "suppressed_non_comparable"
+    assert agg["comparability_discrepancies"]
+    for key in (
+        "policy_summaries",
+        "static_speedup_vs_matched_fp32",
+        "static_speedup_ci95",
+        "adaptive_speedup_vs_matched_fp32",
+        "adaptive_speedup_ci95",
+        "speedup_ci_estimator",
+        "adaptive_overhead_vs_static_ms",
+        "adaptive_overhead_vs_static_pct",
+        "paired_static_vs_fp32",
+        "paired_adaptive_vs_fp32",
+        "paired_adaptive_vs_static",
+    ):
+        assert agg[key] is None, f"Expected suppressed field '{key}' to be None, got {agg[key]!r}"
+
+
+def test_adaptive_reevaluation_comparability_fault_injection_and_reliability_separation() -> None:
+    """Prove every cross-session config/pairing anomaly fails comparability and suppresses pooled stats."""
+    common_kw = {
+        "model_name": "vit_b_16",
+        "batch_size": 32,
+        "low_precision": "bf16_amp",
+        "margin_threshold": 0.02,
+        "expected_num_sessions": 3,
+        "expected_trials_per_session": 4,
+    }
+
+    # 0. Clean comparable multi-session run passes and emits pooled speedups/CIs/paired stats
+    clean = _make_clean_adaptive_sessions()
+    agg_clean = _aggregate_adaptive_reevaluation(clean, **common_kw, seed=42)
+    assert agg_clean["comparability_valid"] is True
+    assert agg_clean["comparability_status"] == "PASS"
+    assert agg_clean["pooled_estimates_status"] == "valid"
+    assert agg_clean["expected_num_sessions"] == 3
+    assert agg_clean["expected_trials_per_session"] == 4
+    assert agg_clean["comparability_discrepancies"] == []
+    assert agg_clean["reliability_consistency"]["status"] == "CONSISTENT"
+    assert agg_clean["cross_session_reliability_consistent"] is True
+    assert agg_clean["adaptive_speedup_vs_matched_fp32"] == pytest.approx(1613.75 / 656.25, rel=1e-3)
+    assert agg_clean["adaptive_speedup_ci95"] is not None
+    assert agg_clean["paired_adaptive_vs_fp32"] is not None
+
+    # 1. Fault: TF32 matmul flipped in session 1
+    f_tf32_mm = _make_clean_adaptive_sessions()
+    f_tf32_mm[1]["tf32_state"]["tf32_matmul_allowed"] = True
+    r_tf32_mm = _aggregate_adaptive_reevaluation(f_tf32_mm, **common_kw)
+    _assert_pooled_estimates_suppressed(r_tf32_mm)
+    assert any(d["field"] == "tf32_matmul_allowed" for d in r_tf32_mm["comparability_discrepancies"])
+
+    # 2. Fault: TF32 cuDNN flipped in session 2
+    f_tf32_cd = _make_clean_adaptive_sessions()
+    f_tf32_cd[2]["tf32_state"]["tf32_cudnn_allowed"] = True
+    r_tf32_cd = _aggregate_adaptive_reevaluation(f_tf32_cd, **common_kw)
+    _assert_pooled_estimates_suppressed(r_tf32_cd)
+    assert any(d["field"] == "tf32_cudnn_allowed" for d in r_tf32_cd["comparability_discrepancies"])
+
+    # 3. Fault: timing_subset_fingerprint mismatch in session 2
+    f_fp = _make_clean_adaptive_sessions()
+    f_fp[2]["timing_subset_fingerprint"] = "deadbeefcafebabe"
+    r_fp = _aggregate_adaptive_reevaluation(f_fp, **common_kw)
+    _assert_pooled_estimates_suppressed(r_fp)
+    assert any(d["field"] == "timing_subset_fingerprint" for d in r_fp["comparability_discrepancies"])
+
+    # 4-7. Faults: model, batch_size, low_precision, margin_threshold mismatch across sessions
+    for field_name, bad_val in (
+        ("model", "resnet50"),
+        ("batch_size", 16),
+        ("low_precision", "fp16_amp"),
+        ("margin_threshold", 0.05),
+    ):
+        f_cfg = _make_clean_adaptive_sessions()
+        f_cfg[1][field_name] = bad_val
+        r_cfg = _aggregate_adaptive_reevaluation(f_cfg, **common_kw)
+        _assert_pooled_estimates_suppressed(r_cfg)
+        assert any(d["field"] == field_name for d in r_cfg["comparability_discrepancies"]), field_name
+
+    # 8. Fault: duplicate session_id across two sessions
+    f_dup_sid = _make_clean_adaptive_sessions()
+    f_dup_sid[1]["session_id"] = f_dup_sid[0]["session_id"]
+    for tr in f_dup_sid[1]["trials"]:
+        tr["session_id"] = f_dup_sid[0]["session_id"]
+    r_dup_sid = _aggregate_adaptive_reevaluation(f_dup_sid, **common_kw)
+    _assert_pooled_estimates_suppressed(r_dup_sid)
+    assert any(d["reason"] == "duplicate_session_id" for d in r_dup_sid["comparability_discrepancies"])
+
+    # 9. Fault: missing session_id
+    f_miss_sid = _make_clean_adaptive_sessions()
+    f_miss_sid[2]["session_id"] = ""
+    r_miss_sid = _aggregate_adaptive_reevaluation(f_miss_sid, **common_kw)
+    _assert_pooled_estimates_suppressed(r_miss_sid)
+    assert any(
+        d["field"] == "session_id" and d["reason"] == "missing_required_field"
+        for d in r_miss_sid["comparability_discrepancies"]
+    )
+
+    # 10. Fault: duplicate trial_index on adaptive policy in session 1
+    f_dup_tr = _make_clean_adaptive_sessions()
+    adapt_trials = [t for t in f_dup_tr[1]["trials"] if t["policy"] == "adaptive_bf16_amp_margin_0.02"]
+    f_dup_tr[1]["trials"].append(copy.deepcopy(adapt_trials[0]))
+    r_dup_tr = _aggregate_adaptive_reevaluation(f_dup_tr, **common_kw)
+    _assert_pooled_estimates_suppressed(r_dup_tr)
+    assert any(d["reason"] == "duplicate_trial_index" for d in r_dup_tr["comparability_discrepancies"])
+
+    # 11. Fault: missing trial_index gap (drop trial_index=1 from ALL policies in session 0)
+    f_gap = _make_clean_adaptive_sessions()
+    f_gap[0]["trials"] = [t for t in f_gap[0]["trials"] if t["trial_index"] != 1]
+    r_gap = _aggregate_adaptive_reevaluation(f_gap, **common_kw)
+    _assert_pooled_estimates_suppressed(r_gap)
+    assert any(d["reason"] == "missing_expected_trial_indices" for d in r_gap["comparability_discrepancies"])
+
+    # 12. Fault: incomplete 3-way pairing (drop trial_index=3 for adaptive only in session 0)
+    f_pair = _make_clean_adaptive_sessions()
+    f_pair[0]["trials"] = [
+        t
+        for t in f_pair[0]["trials"]
+        if not (t["policy"] == "adaptive_bf16_amp_margin_0.02" and t["trial_index"] == 3)
+    ]
+    r_pair = _aggregate_adaptive_reevaluation(f_pair, **common_kw)
+    _assert_pooled_estimates_suppressed(r_pair)
+    assert any(d["reason"] == "incomplete_trial_pairing" for d in r_pair["comparability_discrepancies"])
+
+    # 13. Fault: missing required fields in ALL sessions (two None values must NOT pass as equal!)
+    f_missing = _make_clean_adaptive_sessions()
+    for sess in f_missing:
+        sess["timing_subset_fingerprint"] = None
+        del sess["tf32_state"]
+    r_missing = _aggregate_adaptive_reevaluation(f_missing, **common_kw)
+    _assert_pooled_estimates_suppressed(r_missing)
+    missing_fields = {d["field"] for d in r_missing["comparability_discrepancies"] if d["reason"] == "missing_required_field"}
+    assert {"timing_subset_fingerprint", "tf32_state", "tf32_matmul_allowed", "tf32_cudnn_allowed"}.issubset(missing_fields)
+
+    # 14. Strict separation: config & pairing IDENTICAL, but observed reliability_250 differs across sessions
+    f_rel_diff = _make_clean_adaptive_sessions()
+    f_rel_diff[2]["reliability_250"]["adaptive_bf16_amp_margin_0.02"]["residual_top1_flips_vs_fp32"] = 1
+    f_rel_diff[2]["reliability_250"]["adaptive_bf16_amp_margin_0.02"]["residual_disagreement_rate_vs_fp32"] = 1 / 250
+    audit_sep = validate_adaptive_reeval_sessions(
+        f_rel_diff,
+        expected_model="vit_b_16",
+        expected_batch_size=32,
+        expected_low_precision="bf16_amp",
+        expected_margin_threshold=0.02,
+        expected_num_sessions=3,
+        expected_trials_per_session=4,
+    )
+    assert audit_sep["comparability_valid"] is True
+    assert audit_sep["status"] == "PASS"
+    assert audit_sep["reliability_consistency"]["status"] == "INCONSISTENT"
+    assert audit_sep["reliability_consistency"]["consistent"] is False
+    assert any(
+        d["session_id"] == "reeval_vit_b_16_s2" and d["field"] == "residual_top1_flips_vs_fp32"
+        for d in audit_sep["reliability_consistency"]["discrepancies"]
+    )
+    agg_sep = _aggregate_adaptive_reevaluation(f_rel_diff, **common_kw)
+    assert agg_sep["comparability_valid"] is True
+    assert agg_sep["cross_session_reliability_consistent"] is False
+    assert agg_sep["reliability_consistency"]["status"] == "INCONSISTENT"
+
+
+def test_historical_adaptive_reevaluation_marks_missing_metadata_unverifiable_and_catches_faults() -> None:
+    """Historical adaptive records lacking per-session TF32/fingerprints/expected counts must be UNVERIFIABLE (never PASS)."""
+    exp_g_path = REPO_ROOT / "results" / "baseline_stability" / "exp_g_baseline_stability.json"
+    if not exp_g_path.exists():
+        pytest.skip("Published baseline_stability artifact not present")
+
+    payload = json.loads(exp_g_path.read_text(encoding="utf-8"))
+    for model_key in ("vit_b_16", "resnet50"):
+        entry = payload["adaptive_reevaluation"][model_key]
+        audit = audit_historical_adaptive_reevaluation(entry)
+        assert audit["historical_legacy_schema"] is True
+        assert audit["present_checks_valid"] is True
+        assert audit["status"] == "UNVERIFIABLE"
+        assert audit["comparability_valid"] is False
+        for missing_key in (
+            "sessions",
+            "expected_num_sessions",
+            "expected_trials_per_session",
+            "per_session_tf32_state",
+            "per_session_fingerprints",
+            "per_session_reliability_250",
+        ):
+            assert missing_key in audit["unverifiable_fields"]
+        assert audit["reliability_consistency"]["status"] == "UNVERIFIABLE"
+        assert audit["reliability_consistency"]["consistent"] is None
+
+    # Fault-inject a broken pairing into a deep copy of historical vit_b_16 -> must FAIL (not UNVERIFIABLE)
+    broken = copy.deepcopy(payload["adaptive_reevaluation"]["vit_b_16"])
+    broken["per_session_trials"] = [
+        tr
+        for tr in broken["per_session_trials"]
+        if not (tr["session_id"] == "reeval_vit_b_16_s1" and tr["policy"] == "strict_fp32" and tr["trial_index"] == 9)
+    ]
+    bad_audit = audit_historical_adaptive_reevaluation(broken)
+    assert bad_audit["status"] == "FAIL"
+    assert bad_audit["present_checks_valid"] is False
+    assert bad_audit["comparability_valid"] is False
+    assert any(d["reason"] == "incomplete_trial_pairing" for d in bad_audit["discrepancies"])
+
+    # Historical Phase 2.2-style entry with `sessions` present but no expected count metadata -> UNVERIFIABLE (never PASS)
+    p22_sessions = _make_clean_adaptive_sessions()
+    for s in p22_sessions:
+        del s["expected_trials_per_session"]
+    p22_entry = {
+        "model": "vit_b_16",
+        "batch_size": 32,
+        "low_precision": "bf16_amp",
+        "margin_threshold": 0.02,
+        "num_sessions": 3,
+        "sessions": p22_sessions,
+    }
+    p22_audit = audit_historical_adaptive_reevaluation(p22_entry)
+    assert p22_audit["status"] == "UNVERIFIABLE"
+    assert p22_audit["comparability_valid"] is False
+    assert p22_audit["present_checks_valid"] is True
+    assert set(p22_audit["unverifiable_fields"]) == {"expected_num_sessions", "expected_trials_per_session"}
+
+
+def _assert_report_and_fig20_suppressed(entry: dict, tmp_dir: Path) -> None:
+    fake_exp_g = {
+        "primary_model": "vit_b_16",
+        "primary_batch_size": 32,
+        "primary_analysis": {
+            "num_sessions": 3,
+            "total_trials": 30,
+            "condition_summaries": {},
+            "paired_comparisons": {},
+            "regression_audit": {"overall_status": "PASS"},
+        },
+        "adaptive_reevaluation": {"vit_b_16": entry},
+    }
+    figs = plot_adaptive_controlled_reeval(fake_exp_g, tmp_dir / "figs")
+    assert figs == []
+    report_path = _write_markdown_report(
+        input_dir=tmp_dir,
+        figures=[],
+        env=None,
+        exp_a=None,
+        exp_b=None,
+        exp_c=None,
+        exp_d=None,
+        exp_e=None,
+        exp_g=fake_exp_g,
+    )
+    txt = report_path.read_text(encoding="utf-8")
+    assert "*Suppressed (non-comparable," in txt
+    assert "Pooled speedups, confidence intervals, and paired statistics suppressed" in txt
+    assert "1610.00" not in txt
+    assert "2.46" not in txt
+
+
+def test_report_and_figure20_suppress_non_comparable_adaptive_entries(tmp_path: Path) -> None:
+    """Confirm non-comparable adaptive entries never emit pooled speedups in report.md or Figure 20."""
+    bad_sessions = _make_clean_adaptive_sessions()
+    bad_sessions[1]["tf32_state"]["tf32_matmul_allowed"] = True
+    suppressed_entry = _aggregate_adaptive_reevaluation(
+        bad_sessions,
+        model_name="vit_b_16",
+        batch_size=32,
+        low_precision="bf16_amp",
+        margin_threshold=0.02,
+        expected_num_sessions=3,
+        expected_trials_per_session=4,
+    )
+    _assert_report_and_fig20_suppressed(suppressed_entry, tmp_path)
+
+
+def test_strict_fp32_protocol_rejects_uniform_tf32_across_all_aggregation_entrypoints(tmp_path: Path) -> None:
+    """Uniform TF32=True across ALL sessions MUST fail strict FP32 validation in adaptive, Exp G, and Exp G6."""
+    common_kw = {
+        "model_name": "vit_b_16",
+        "batch_size": 32,
+        "low_precision": "bf16_amp",
+        "margin_threshold": 0.02,
+        "expected_num_sessions": 3,
+        "expected_trials_per_session": 4,
+    }
+
+    # 1. Adaptive re-evaluation: ALL 3 sessions identically enable tf32_matmul_allowed=True
+    for idx, tf32_field in enumerate(("tf32_matmul_allowed", "tf32_cudnn_allowed")):
+        sess_all_tf32 = _make_clean_adaptive_sessions()
+        for s in sess_all_tf32:
+            s["tf32_state"][tf32_field] = True
+        agg = _aggregate_adaptive_reevaluation(sess_all_tf32, **common_kw)
+        _assert_pooled_estimates_suppressed(agg)
+        proto_issues = [
+            d for d in agg["comparability_discrepancies"] if d["reason"] == "strict_fp32_tf32_enabled" and d["field"] == tf32_field
+        ]
+        assert len(proto_issues) == 3, tf32_field
+        _assert_report_and_fig20_suppressed(agg, tmp_path / f"adaptive_{idx}")
+
+    # 2. Defense-in-depth: pre-aggregated valid dict mutated to uniform TF32=True still blocked by report & Figure 20
+    clean_agg = _aggregate_adaptive_reevaluation(_make_clean_adaptive_sessions(), **common_kw)
+    assert clean_agg["comparability_valid"] is True
+    mutated = copy.deepcopy(clean_agg)
+    for s in mutated["sessions"]:
+        s["tf32_state"]["tf32_matmul_allowed"] = True
+        s["tf32_state"]["tf32_cudnn_allowed"] = True
+    _assert_report_and_fig20_suppressed(mutated, tmp_path / "mutated_tf32")
+
+    # 3. Experiment G / G6 shared multisession validator: ALL sessions & conditions identically enable TF32
+    thr = RegressionThresholds(min_trials_per_condition=5)
+    for tf32_field in ("tf32_matmul_allowed", "tf32_cudnn_allowed"):
+        ms_tf32 = _make_clean_multisession_fixture()
+        for sess in ms_tf32:
+            for cdict in sess["condition_configs"].values():
+                cdict[tf32_field] = True
+        ra = _aggregate_multisession_core(ms_tf32, thresholds=thr, seed=42, is_gpu_run=True)["regression_audit"]
+        assert ra["overall_status"] == "FAIL"
+        assert ra["comparability_valid"] is False
+        by_chk = {c["check_name"]: c for c in ra["checks"]}
+        assert by_chk["execution_configuration_consistency"]["status"] == "FAIL"
+        assert any(
+            d["reason"] == "strict_fp32_tf32_enabled" and d["field"] == tf32_field
+            for d in ra["configuration_discrepancies"]
+        )
+
+    # 4. Standalone evaluate_performance_stability (single-session fallback): uniform TF32=True fails
+    single_inp = _base_valid_inputs()
+    for cdict in single_inp["condition_configs"].values():
+        cdict["tf32_matmul_allowed"] = True
+    single_rep = evaluate_performance_stability(**single_inp)
+    assert single_rep["overall_status"] == "FAIL"
+    assert single_rep["comparability_valid"] is False
+    assert any(d["reason"] == "strict_fp32_tf32_enabled" for d in single_rep["configuration_discrepancies"])
+
+    # 5. Legacy-schema adaptive record with per_session_tf32_state all True -> FAIL (not PASS / UNVERIFIABLE)
+    legacy_with_tf32 = {
+        "model": "vit_b_16",
+        "batch_size": 32,
+        "low_precision": "bf16_amp",
+        "margin_threshold": 0.02,
+        "num_sessions": 3,
+        "timing_subset_fingerprint": "b5c2a9a9694fba17",
+        "per_session_trials": [tr for s in _make_clean_adaptive_sessions() for tr in s["trials"]],
+        "per_session_tf32_state": {
+            f"reeval_vit_b_16_s{i}": {"tf32_matmul_allowed": True, "tf32_cudnn_allowed": False}
+            for i in range(3)
+        },
+    }
+    leg_audit = audit_historical_adaptive_reevaluation(legacy_with_tf32)
+    assert leg_audit["status"] == "FAIL"
+    assert leg_audit["comparability_valid"] is False
+    assert any(d["reason"] == "strict_fp32_tf32_enabled" for d in leg_audit["discrepancies"])
+
+
+def test_expected_trial_and_session_counts_block_pooled_report_and_figure20(tmp_path: Path) -> None:
+    """Verify exact expected session & trial counts (never inferred from max trial_index) gate all formal outputs."""
+    common_kw = {
+        "model_name": "vit_b_16",
+        "batch_size": 32,
+        "low_precision": "bf16_amp",
+        "margin_threshold": 0.02,
+        "expected_num_sessions": 3,
+        "expected_trials_per_session": 4,
+    }
+
+    # Scenario 1: All 3 policies simultaneously missing the last trial (trial_index=3) in session 1
+    s_drop_one = _make_clean_adaptive_sessions(num_sessions=3, num_trials=4)
+    s_drop_one[1]["trials"] = [t for t in s_drop_one[1]["trials"] if t["trial_index"] != 3]
+    agg_1 = _aggregate_adaptive_reevaluation(s_drop_one, **common_kw)
+    _assert_pooled_estimates_suppressed(agg_1)
+    assert sum(1 for d in agg_1["comparability_discrepancies"] if d["reason"] == "missing_expected_trial_indices") == 3
+    _assert_report_and_fig20_suppressed(agg_1, tmp_path / "case1_all3_policies_missing_last")
+
+    # Scenario 2: ALL sessions simultaneously missing the last trial across ALL 3 policies (max observed index=2, expected=4)
+    s_drop_all = _make_clean_adaptive_sessions(num_sessions=3, num_trials=4)
+    for sess in s_drop_all:
+        sess["trials"] = [t for t in sess["trials"] if t["trial_index"] != 3]
+    agg_2 = _aggregate_adaptive_reevaluation(s_drop_all, **common_kw)
+    _assert_pooled_estimates_suppressed(agg_2)
+    assert sum(1 for d in agg_2["comparability_discrepancies"] if d["reason"] == "missing_expected_trial_indices") == 9
+    _assert_report_and_fig20_suppressed(agg_2, tmp_path / "case2_all_sessions_missing_last")
+
+    # Scenario 3: An entire expected session is missing (only 2 sessions observed vs expected_num_sessions=3)
+    s_miss_sess = _make_clean_adaptive_sessions(num_sessions=3, num_trials=4)[:2]
+    agg_3 = _aggregate_adaptive_reevaluation(s_miss_sess, **common_kw)
+    _assert_pooled_estimates_suppressed(agg_3)
+    assert any(
+        d["reason"] == "session_count_mismatch" and d["observed"] == 2 and d["expected"] == 3
+        for d in agg_3["comparability_discrepancies"]
+    )
+    _assert_report_and_fig20_suppressed(agg_3, tmp_path / "case3_missing_session")
+
+    # Scenario 4: Extra out-of-range trial (trial_index=4 added to all 3 policies in session 0 when expected=0..3)
+    s_extra = _make_clean_adaptive_sessions(num_sessions=3, num_trials=4)
+    for pol, lat in (
+        ("strict_fp32", 1612.0),
+        ("static_bf16_amp", 639.0),
+        ("adaptive_bf16_amp_margin_0.02", 655.0),
+    ):
+        s_extra[0]["trials"].append(
+            {
+                "session_id": s_extra[0]["session_id"],
+                "model": "vit_b_16",
+                "batch_size": 32,
+                "policy": pol,
+                "trial_index": 4,
+                "execution_position": 99,
+                "latency_ms": lat,
+            }
+        )
+    agg_4 = _aggregate_adaptive_reevaluation(s_extra, **common_kw)
+    _assert_pooled_estimates_suppressed(agg_4)
+    assert sum(1 for d in agg_4["comparability_discrepancies"] if d["reason"] == "unexpected_extra_trial_indices") == 3
+    _assert_report_and_fig20_suppressed(agg_4, tmp_path / "case4_extra_trial")
+
+    # Scenario 5: Omitting expected counts MUST NOT infer from observed len(sessions) or max(trial_index)
+    s_no_meta = _make_clean_adaptive_sessions(num_sessions=2, num_trials=3)
+    for sess in s_no_meta:
+        del sess["expected_trials_per_session"]
+    no_exp_audit = validate_adaptive_reeval_sessions(
+        s_no_meta,
+        expected_model="vit_b_16",
+        expected_batch_size=32,
+        expected_low_precision="bf16_amp",
+        expected_margin_threshold=0.02,
+    )
+    assert no_exp_audit["comparability_valid"] is False
+    missing_cfg = {d["field"] for d in no_exp_audit["discrepancies"] if d["reason"] == "missing_required_field"}
+    assert {"expected_num_sessions", "expected_trials_per_session"}.issubset(missing_cfg)
+
+    # Scenario 6: Defense-in-depth — mutated pre-aggregated JSON for all 4 faults still blocked in report & Figure 20
+    clean_valid = _aggregate_adaptive_reevaluation(_make_clean_adaptive_sessions(), **common_kw)
+    assert clean_valid["comparability_valid"] is True
+
+    m_drop_all = copy.deepcopy(clean_valid)
+    for sess in m_drop_all["sessions"]:
+        sess["trials"] = [t for t in sess["trials"] if t["trial_index"] != 3]
+    _assert_report_and_fig20_suppressed(m_drop_all, tmp_path / "mutated_drop_all")
+
+    m_miss_sess = copy.deepcopy(clean_valid)
+    m_miss_sess["sessions"] = m_miss_sess["sessions"][:2]
+    _assert_report_and_fig20_suppressed(m_miss_sess, tmp_path / "mutated_miss_sess")

@@ -1,0 +1,41 @@
+# Lightweight NVIDIA GPU smoke benchmark for container CUDA/ORT/timing validation (zero external download).
+name: docker_gpu_smoke
+seed: 42
+device: cuda
+pretrained: false
+allow_tf32: false
+randomize_order: true
+output_dir: results/docker_gpu_smoke
+data_dir: data
+cache_dir: cache
+
+batch_scaling:
+  enabled: true
+  models: [mobilenet_v3_large]
+  batch_sizes: [1, 4, 8]
+  precisions: [fp32, fp16_amp]
+  warmup_iters: 2
+  timed_iters: 5
+  num_trials: 3
+  input_size: 224
+  include_e2e_transfer: false
+
+precision_reliability:
+  enabled: false
+
+region_batching:
+  enabled: false
+
+backend_comparison:
+  enabled: true
+  models: [mobilenet_v3_large]
+  backends: [pytorch_eager, onnxruntime]
+  batch_sizes: [1, 4]
+  precisions: [fp32, fp16_cast]
+  warmup_iters: 2
+  timed_iters: 5
+  num_trials: 3
+  strict_no_cpu_fallback: true
+
+profiling:
+  enabled: false
