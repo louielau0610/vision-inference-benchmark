@@ -164,7 +164,7 @@ On Linux, compiling ViT-B/16 with BF16 and `reduce-overhead` cut steady-state pa
 All committed artifacts under `results/` are serialized in canonical **UTF-8 LF** format (enforced by `.gitattributes` and `vision_bench.io_utils`) with SHA-256 checksums and exact byte counts tracked in `suite_manifest.json` and `runs/<run_id>/provenance.json`.
 
 ```bash
-# Read-only verification of all three published suites (20/20, 9/9, 8/8)
+# Read-only verification of all four published suites (20/20, 9/9, 8/8, 6/6)
 vision-bench provenance --input results/full_gpu
 vision-bench provenance --input results/baseline_stability
 vision-bench provenance --input results/baseline_stability_g6
@@ -174,6 +174,11 @@ vision-bench provenance --input results/linux_docker_validation
 vision-bench report --input results/full_gpu --figures-dir results/full_gpu/figures
 vision-bench report --input results/baseline_stability --historical-results-dir results/full_gpu --figures-dir assets
 
+# Generate an offline diagnostic report with links to source metrics
+vision-bench diagnose --input results/full_gpu results/baseline_stability \
+  results/baseline_stability_g6 results/linux_docker_validation \
+  --json-out outputs/diagnosis.json --markdown-out outputs/diagnosis.md
+
 # Run the automated CPU test suite
 pytest -q -m "not gpu"
 ```
@@ -182,6 +187,7 @@ pytest -q -m "not gpu"
 
 ## 8. Documentation
 
+- [Diagnostic reports](docs/agentic_diagnostics.md) — Trace findings to source measurements and interpret verification status.
 - [docs/deployment.md](docs/deployment.md) — CPU & NVIDIA CUDA 12.6 Docker build/run, pinned constraints, non-root permissions, volume mounts, and Compose.
 - [docs/reproducibility.md](docs/reproducibility.md) — Provenance model, canonical LF serialization, container build vs. runtime metadata, and historical migration audit.
 - [docs/troubleshooting.md](docs/troubleshooting.md) — Diagnosing CUDA, ONNX Runtime GPU, NVML telemetry, permission, and artifact checksum errors.

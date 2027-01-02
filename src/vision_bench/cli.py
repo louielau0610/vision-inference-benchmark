@@ -121,6 +121,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Safely migrate verified CRLF artifacts to canonical LF bytes (idempotent).",
     )
 
+    # Diagnostics must work in the lightweight installation.
+    p_diag = sub.add_parser(
+        "diagnose",
+        help="Run provenance-gated, evidence-cited performance diagnostics over verified suites.",
+    )
+    p_diag.add_argument(
+        "--input",
+        nargs="+",
+        required=True,
+        type=str,
+        help="One or more verified result directories (vision_bench or DrosoNav schema).",
+    )
+    p_diag.add_argument(
+        "--json-out",
+        default=None,
+        type=str,
+        help="Optional path to write structured diagnostic JSON (canonical UTF-8 LF).",
+    )
+    p_diag.add_argument(
+        "--markdown-out",
+        default=None,
+        type=str,
+        help="Optional path to write verified Markdown diagnostic report (canonical UTF-8 LF).",
+    )
+    p_diag.add_argument(
+        "--allow-unverified",
+        action="store_true",
+        help="Allow diagnostic-only execution on unverified suites (explicitly stamped UNVERIFIED).",
+    )
+
     # report
     p_rep = sub.add_parser("report", help="Generate Markdown report and SVG/PNG figures from raw results.")
     p_rep.add_argument("--input", required=True, type=str, help="Results directory containing raw JSON files.")
@@ -200,6 +230,46 @@ def main(argv: list[str] | None = None) -> int:
         for e in audit.errors:
             print(f"  ERROR: {e}", file=sys.stderr)
         return 0 if audit.is_valid else 2
+
+    if args.command == "diagnose":
+        from vision_bench.diagnose import (
+            ProvenanceRejectionError,
+            diagnose_suites,
+        )
+        from vision_bench.diagnose.synthesizer import NarrativeHallucinationError
+        from vision_bench.io_utils import write_json_canonical, write_text_canonical
+        from vision_bench.provenance import assert_not_protected_historical_dir
+
+        try:
+            inputs = [Path(path).resolve() for path in args.input]
+            outputs = [Path(path).resolve() for path in (args.json_out, args.markdown_out) if path]
+            if len(outputs) != len(set(outputs)):
+                raise ValueError("JSON and Markdown outputs must be distinct.")
+            for output in outputs:
+                assert_not_protected_historical_dir(output)
+                if any(output.is_relative_to(root) for root in inputs):
+                    raise ValueError("Write diagnostic reports outside the input suites.")
+            diag = diagnose_suites(
+                args.input,
+                allow_unverified=args.allow_unverified,
+                strict_verification=True,
+            )
+            if args.json_out:
+                write_json_canonical(Path(args.json_out), diag.to_dict())
+            if args.markdown_out:
+                write_text_canonical(Path(args.markdown_out), diag.narrative_markdown)
+        except (ProvenanceRejectionError, NarrativeHallucinationError, ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(
+            f"Diagnosis status={diag.status} suites={len(diag.bundles)} "
+            f"findings={len(diag.findings)} facts={len(diag.registry.facts)} "
+            f"verifier_passed={diag.verification.passed} "
+            f"(citations={diag.verification.citations_checked}, numbers={diag.verification.numbers_checked})"
+        )
+        for fd in diag.findings:
+            print(f"  [{fd.severity}] {fd.finding_id} {fd.category.value}: {fd.title}")
+        return 0
 
     if args.command == "doctor":
         from vision_bench.env_info import format_doctor_report, run_environment_doctor
