@@ -731,6 +731,7 @@ def _run_adaptive_reeval_session_inprocess(
     device: torch.device,
     data_dir: Path,
     pretrained: bool,
+    fp32_logits_out_path: str | None = None,
 ) -> dict[str, Any]:
     """Section 10: Controlled randomized-block re-evaluation of FP32 vs Static BF16 AMP vs Adaptive BF16 AMP."""
     set_deterministic_seed(session_seed)
@@ -738,6 +739,7 @@ def _run_adaptive_reeval_session_inprocess(
 
     loaded = load_model(model_name, pretrained=pretrained, device="cpu")
     model_meta = describe_model_metadata(loaded)
+    weights_version = loaded.weights_version
     subset = _load_exp_f_timing_subset(
         loaded,
         dataset=cfg.dataset,
@@ -757,6 +759,7 @@ def _run_adaptive_reeval_session_inprocess(
             f"expected {cfg.expected_timing_subset_fingerprint!r}."
         )
     batches_dev = _partition_batches(subset["timing_tensors_cpu"], batch_size, device)
+    last_batch_size = int(batches_dev[-1].shape[0]) if batches_dev else batch_size
     labels = subset["timing_labels"]
 
     engine = AdaptivePrecisionEngine(
@@ -767,6 +770,7 @@ def _run_adaptive_reeval_session_inprocess(
         threshold=margin_threshold,
         policy_mode="adaptive",
     )
+    fp32_module_invariants = _verify_fp32_module_invariants(engine.fp32_model)
 
     policies: list[tuple[str, str, float]] = [
         ("strict_fp32", "fp32_only", 0.0),
@@ -843,7 +847,11 @@ def _run_adaptive_reeval_session_inprocess(
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
-    fp32_preds = np.argmax(logits_by_policy["strict_fp32"], axis=1)
+    fp32_logits = logits_by_policy["strict_fp32"]
+    if fp32_logits_out_path is not None:
+        np.save(fp32_logits_out_path, fp32_logits)
+    fp32_logits_fingerprint = fingerprint_ndarray(fp32_logits)
+    fp32_preds = np.argmax(fp32_logits, axis=1)
     reliability_250: dict[str, dict[str, Any]] = {}
     for p_name, lg in logits_by_policy.items():
         preds = np.argmax(lg, axis=1)
@@ -861,12 +869,18 @@ def _run_adaptive_reeval_session_inprocess(
         "session_id": session_id,
         "pid": os.getpid(),
         "model": model_name,
+        "weights_version": weights_version,
         "model_meta": model_meta,
         "batch_size": batch_size,
+        "num_samples": int(subset["timing_subset_count"]),
+        "last_batch_size": last_batch_size,
         "low_precision": low_precision,
         "margin_threshold": margin_threshold,
         "expected_trials_per_session": int(num_trials),
         "tf32_state": tf32_state,
+        "fp32_module_invariants": fp32_module_invariants,
+        "fp32_logits_fingerprint": fp32_logits_fingerprint,
+        "fp32_logits_fingerprint_format": ARRAY_FINGERPRINT_FORMAT_V2,
         "timing_subset_fingerprint": subset["timing_subset_fingerprint"],
         "dataset_info": {
             "dataset": subset["dataset"],
@@ -1723,52 +1737,84 @@ def run_experiment_g(
 
         for rm in reeval_models:
             rm_sessions: list[dict[str, Any]] = []
-            for s_idx in range(cfg.num_sessions):
-                sid = f"reeval_{rm}_s{s_idx}"
-                s_seed = seed + 900 + 50 * s_idx
-                logger.info(
-                    "Running adaptive re-evaluation %s B=%d %s (subprocess=%s)...",
-                    rm,
-                    cfg.primary_batch_size,
-                    sid,
-                    use_subprocesses,
+            session_fp32_parity: dict[str, dict[str, dict[str, Any]]] = {}
+            with tempfile.TemporaryDirectory(prefix=f"vision_bench_reeval_{rm}_") as tmp_logits_dir:
+                logits_paths: dict[str, Path] = {}
+                for s_idx in range(cfg.num_sessions):
+                    sid = f"reeval_{rm}_s{s_idx}"
+                    s_seed = seed + 900 + 50 * s_idx
+                    lp_out = Path(tmp_logits_dir) / f"{sid}_fp32_logits.npy"
+                    logits_paths[sid] = lp_out
+                    logger.info(
+                        "Running adaptive re-evaluation %s B=%d %s (subprocess=%s)...",
+                        rm,
+                        cfg.primary_batch_size,
+                        sid,
+                        use_subprocesses,
+                    )
+                    if use_subprocesses:
+                        sr = _invoke_isolated_worker(
+                            {
+                                "task": "adaptive_reeval",
+                                "model_name": rm,
+                                "batch_size": cfg.primary_batch_size,
+                                "low_precision": cfg.adaptive_low_precision,
+                                "margin_threshold": cfg.adaptive_margin_threshold,
+                                "num_trials": cfg.trials_per_session,
+                                "warmup_passes": cfg.warmup_passes,
+                                "session_id": sid,
+                                "session_seed": s_seed,
+                                "cfg": cfg.__dict__,
+                                "device": str(device),
+                                "data_dir": str(data_dir),
+                                "pretrained": pretrained,
+                                "fp32_logits_out_path": str(lp_out),
+                            }
+                        )
+                    else:
+                        sr = _run_adaptive_reeval_session_inprocess(
+                            model_name=rm,
+                            batch_size=cfg.primary_batch_size,
+                            low_precision=cfg.adaptive_low_precision,
+                            margin_threshold=cfg.adaptive_margin_threshold,
+                            num_trials=cfg.trials_per_session,
+                            warmup_passes=cfg.warmup_passes,
+                            session_id=sid,
+                            session_seed=s_seed,
+                            cfg=cfg,
+                            device=device,
+                            data_dir=data_dir,
+                            pretrained=pretrained,
+                            fp32_logits_out_path=str(lp_out),
+                        )
+                    rm_sessions.append(sr)
+                    if not first_dataset_info and isinstance(sr.get("dataset_info"), dict):
+                        first_dataset_info = sr["dataset_info"]
+
+                # Verify cross-process strict_fp32 numerical parity against session 0
+                ref_sid = rm_sessions[0]["session_id"] if rm_sessions else None
+                ref_arr = (
+                    np.load(logits_paths[ref_sid])
+                    if ref_sid and logits_paths[ref_sid].exists()
+                    else None
                 )
-                if use_subprocesses:
-                    sr = _invoke_isolated_worker(
-                        {
-                            "task": "adaptive_reeval",
-                            "model_name": rm,
-                            "batch_size": cfg.primary_batch_size,
-                            "low_precision": cfg.adaptive_low_precision,
-                            "margin_threshold": cfg.adaptive_margin_threshold,
-                            "num_trials": cfg.trials_per_session,
-                            "warmup_passes": cfg.warmup_passes,
-                            "session_id": sid,
-                            "session_seed": s_seed,
-                            "cfg": cfg.__dict__,
-                            "device": str(device),
-                            "data_dir": str(data_dir),
-                            "pretrained": pretrained,
-                        }
-                    )
-                else:
-                    sr = _run_adaptive_reeval_session_inprocess(
-                        model_name=rm,
-                        batch_size=cfg.primary_batch_size,
-                        low_precision=cfg.adaptive_low_precision,
-                        margin_threshold=cfg.adaptive_margin_threshold,
-                        num_trials=cfg.trials_per_session,
-                        warmup_passes=cfg.warmup_passes,
-                        session_id=sid,
-                        session_seed=s_seed,
-                        cfg=cfg,
-                        device=device,
-                        data_dir=data_dir,
-                        pretrained=pretrained,
-                    )
-                rm_sessions.append(sr)
-                if not first_dataset_info and isinstance(sr.get("dataset_info"), dict):
-                    first_dataset_info = sr["dataset_info"]
+                if ref_arr is not None:
+                    ref_preds = np.argmax(ref_arr, axis=1)
+                    for s in rm_sessions:
+                        sid = s["session_id"]
+                        arr_p = logits_paths.get(sid)
+                        if arr_p is not None and arr_p.exists():
+                            cand_arr = np.load(arr_p)
+                            diff = np.abs(cand_arr - ref_arr)
+                            cand_preds = np.argmax(cand_arr, axis=1)
+                            session_fp32_parity[sid] = {
+                                "strict_fp32": {
+                                    "max_abs_logit_diff": float(np.max(diff)),
+                                    "mean_abs_logit_diff": float(np.mean(diff)),
+                                    "top1_agreement": float(np.mean(cand_preds == ref_preds)),
+                                    "exact_bitwise_equal": bool(np.array_equal(cand_arr, ref_arr)),
+                                }
+                            }
 
             agg = _aggregate_adaptive_reevaluation(
                 rm_sessions,
@@ -1783,7 +1829,8 @@ def run_experiment_g(
             )
 
             # Reuse existing evaluate_performance_stability() on strict_fp32 trials across sessions
-            # to audit cross-session stability, trial variance, telemetry coverage, and clock drops!
+            # to audit configuration consistency, cross-process FP32 parity, cross-session stability,
+            # trial variance, telemetry coverage, and clock drops!
             fp32_trials_all = [
                 {**tr, "condition": "strict_fp32"}
                 for s in rm_sessions
@@ -1812,10 +1859,16 @@ def run_experiment_g(
                 s["session_id"]: {
                     "strict_fp32": {
                         "model": s["model"],
+                        "weights_version": s.get("weights_version")
+                        or (s.get("model_meta") or {}).get("weights_version"),
                         "batch_size": s["batch_size"],
+                        "num_samples": s.get("num_samples")
+                        or (s.get("dataset_info") or {}).get("timing_subset_count"),
+                        "last_batch_size": s.get("last_batch_size"),
                         "timing_subset_fingerprint": s["timing_subset_fingerprint"],
                         "tf32_matmul_allowed": s["tf32_state"]["tf32_matmul_allowed"],
                         "tf32_cudnn_allowed": s["tf32_state"]["tf32_cudnn_allowed"],
+                        "invariants": s.get("fp32_module_invariants"),
                     }
                 }
                 for s in rm_sessions
@@ -1828,12 +1881,16 @@ def run_experiment_g(
                 ]
                 for s in rm_sessions
             }
+            merged_fp32_parity, _ = aggregate_multisession_parity(
+                session_fp32_parity,
+                expected_conditions=["strict_fp32"],
+            )
             stab_audit = evaluate_performance_stability(
                 condition_summaries=fp32_cond_sum,
                 reference_condition="strict_fp32",
                 paired_comparisons={},
                 condition_configs=sess_cfg_fp32[rm_sessions[0]["session_id"]] if rm_sessions else {},
-                parity_checks={},
+                parity_checks=merged_fp32_parity,
                 telemetry_coverage_ratio=cov_ratio_rm,
                 clock_observations_mhz=clocks_rm if clocks_rm else None,
                 thresholds=thresholds,
@@ -1841,8 +1898,9 @@ def run_experiment_g(
                 session_condition_configs=sess_cfg_fp32,
                 session_declared_conditions={s["session_id"]: ["strict_fp32"] for s in rm_sessions},
                 session_trials=sess_tr_fp32,
-                session_parity_checks=None,
+                session_parity_checks=session_fp32_parity if session_fp32_parity else None,
             )
+            agg["cross_session_fp32_parity"] = merged_fp32_parity.get("strict_fp32")
             agg["fp32_stability_audit"] = stab_audit
             stability_audits[rm] = stab_audit
             adaptive_reeval_only[rm] = agg
@@ -3079,6 +3137,7 @@ def _worker_cli() -> int:
             device=device,
             data_dir=data_dir,
             pretrained=bool(req["pretrained"]),
+            fp32_logits_out_path=req.get("fp32_logits_out_path"),
         )
     elif req["task"] == "g6_residency_condition":
         out = _run_g6_isolated_condition_inprocess(

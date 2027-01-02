@@ -1392,6 +1392,20 @@ def evaluate_performance_stability(
 
     # 6. Cross-session instability
     max_sessions = max((int(p.get("n_sessions", 0)) for p in paired_comparisons.values()), default=0)
+    direct_sess_means: dict[str, list[float]] = {}
+    if max_sessions < 2 and session_trials and len(session_trials) >= 2:
+        for _sid, tr_list in sorted(session_trials.items()):
+            per_c: dict[str, list[float]] = {}
+            for tr in tr_list:
+                c = tr.get("condition")
+                lat = tr.get("latency_ms")
+                if c is not None and lat is not None:
+                    per_c.setdefault(str(c), []).append(float(lat))
+            for c, vals in per_c.items():
+                if vals:
+                    direct_sess_means.setdefault(c, []).append(float(np.mean(vals)))
+        max_sessions = max((len(ms) for ms in direct_sess_means.values()), default=0)
+
     if max_sessions < 2:
         checks.append(
             RegressionCheckResult(
@@ -1413,11 +1427,19 @@ def evaluate_performance_stability(
     else:
         worst_spread_pct = 0.0
         worst_spread_cond = reference_condition
-        for cname, pcomp in paired_comparisons.items():
-            per_s = pcomp.get("per_session", {})
-            c_means = [float(v["cand_mean"]) for v in per_s.values() if v.get("cand_mean")]
-            r_means = [float(v["ref_mean"]) for v in per_s.values() if v.get("ref_mean")]
-            for lbl, ms in ((cname, c_means), (reference_condition, r_means)):
+        if paired_comparisons:
+            for cname, pcomp in paired_comparisons.items():
+                per_s = pcomp.get("per_session", {})
+                c_means = [float(v["cand_mean"]) for v in per_s.values() if v.get("cand_mean")]
+                r_means = [float(v["ref_mean"]) for v in per_s.values() if v.get("ref_mean")]
+                for lbl, ms in ((cname, c_means), (reference_condition, r_means)):
+                    if len(ms) >= 2 and float(np.mean(ms)) > 1e-12:
+                        spread = (max(ms) - min(ms)) / float(np.mean(ms)) * 100.0
+                        if spread > worst_spread_pct:
+                            worst_spread_pct = spread
+                            worst_spread_cond = lbl
+        else:
+            for lbl, ms in sorted(direct_sess_means.items()):
                 if len(ms) >= 2 and float(np.mean(ms)) > 1e-12:
                     spread = (max(ms) - min(ms)) / float(np.mean(ms)) * 100.0
                     if spread > worst_spread_pct:

@@ -515,7 +515,12 @@ baseline_stability:
         assert len(rd["per_session_summaries"]) == 2
         assert len(rd["sessions"]) == 2
         assert rd["adaptive_speedup_ci95"] is not None
-        assert rd["fp32_stability_audit"]["overall_status"] in {"PASS", "WARN", "FAIL", "INCONCLUSIVE"}
+        stab = rd["fp32_stability_audit"]
+        assert stab["comparability_valid"] is True
+        chk_map = {c["check_name"]: c["status"] for c in stab["checks"]}
+        assert chk_map["execution_configuration_consistency"] == "PASS"
+        assert chk_map["numerical_parity"] == "PASS"
+        assert chk_map["cross_session_stability"] in {"PASS", "WARN", "FAIL"}
 
     report_path, figs = generate_all_reports_and_figures(out_dir, figures_dir=out_dir / "figures")
     assert report_path.exists()
